@@ -11,6 +11,22 @@ export function hashToken(token) {
   return crypto.createHash("sha256").update(String(token)).digest("hex");
 }
 
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// One section of the token file: absent is empty; anything else must be a map
+// of complete entries, or the file is treated as corrupt.
+function readSection(section, { rotated = false } = {}) {
+  if (section === undefined) return new Map();
+  if (!isObject(section)) throw new Error("malformed token file");
+  const entries = Object.entries(section);
+  for (const [, e] of entries) {
+    const ok = isObject(e) && typeof e.clientId === "string" && typeof e.family === "string"
+      && Number.isFinite(e.expiresAt) && (!rotated || typeof e.rotated === "boolean");
+    if (!ok) throw new Error("malformed token file");
+  }
+  return new Map(entries);
+}
+
 // Token store: issues access/refresh tokens and keeps only SHA-256 hashes.
 // State is persisted to a small JSON file (atomic write, mode 0600) so tokens
 // survive restarts. If the file cannot be read or written the store keeps
@@ -78,8 +94,10 @@ export function createTokenStore({
     }
     try {
       const parsed = JSON.parse(raw);
-      access = new Map(Object.entries(parsed.access || {}));
-      refresh = new Map(Object.entries(parsed.refresh || {}));
+      if (!isObject(parsed)) throw new Error("malformed token file");
+      const loadedAccess = readSection(parsed.access);
+      refresh = readSection(parsed.refresh, { rotated: true });
+      access = loadedAccess;
       prune();
     } catch {
       // Do not overwrite a file we could not understand.

@@ -183,3 +183,52 @@ test("a failing write warns once per run of failures and recovers", (t) => {
   s.issue("c1");
   assert.equal(warnings.length, 2);
 });
+
+const entry = (extra = {}) => ({ clientId: "c1", family: "f1", expiresAt: Date.now() + 60000, ...extra });
+
+test("a token file in the current format keeps its sessions", (t) => {
+  const filePath = path.join(tmpDir(t), "tokens.json");
+  fs.writeFileSync(filePath, JSON.stringify({
+    version: 1,
+    access: { [hashToken("access-1")]: entry() },
+    refresh: { [hashToken("refresh-1")]: entry({ rotated: false, later: "field" }) },
+  }));
+  const warnings = [];
+  const s = createTokenStore({ filePath, warn: (m) => warnings.push(m) });
+  assert.deepEqual(s.lookupAccess("access-1"), { clientId: "c1" });
+  assert.ok(s.refresh("refresh-1", "c1").refreshToken);
+  assert.deepEqual(warnings, []);
+});
+
+test("absent token sections are accepted", (t) => {
+  const filePath = path.join(tmpDir(t), "tokens.json");
+  fs.writeFileSync(filePath, "{}");
+  const warnings = [];
+  createTokenStore({ filePath, warn: (m) => warnings.push(m) }).issue("c1");
+  assert.deepEqual(warnings, []);
+  assert.equal(JSON.parse(fs.readFileSync(filePath, "utf8")).version, 1);
+});
+
+test("a token file with a malformed shape is left untouched", (t) => {
+  const bad = [
+    null, [], "text",
+    { access: "x" }, { access: [] }, { refresh: 5 }, { refresh: null },
+    { access: { h: null } },
+    { access: { h: entry({ clientId: undefined }) } },
+    { access: { h: entry({ family: 1 }) } },
+    { access: { h: entry({ expiresAt: "soon" }) } },
+    { refresh: { h: entry() } },
+    { refresh: { h: entry({ rotated: "no" }) } },
+  ];
+  const filePath = path.join(tmpDir(t), "tokens.json");
+  for (const value of bad) {
+    const raw = JSON.stringify(value);
+    fs.writeFileSync(filePath, raw);
+    const warnings = [];
+    const s = createTokenStore({ filePath, warn: (m) => warnings.push(m) });
+    const { accessToken } = s.issue("c1");
+    assert.ok(s.lookupAccess(accessToken), raw);
+    assert.equal(fs.readFileSync(filePath, "utf8"), raw);
+    assert.equal(warnings.length, 1, raw);
+  }
+});
