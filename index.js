@@ -6,7 +6,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { createClient } from '@supabase/supabase-js';
 import { isValidDate, INVALID_DATE_MESSAGE, validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
 import { listExercises, resolveLogExerciseId } from "./exercises.js";
-import { secretsMatch, logValue } from "./security.js";
+import { secretsMatch, logValue, parseProxyHops } from "./security.js";
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
 import { validateChallengeRequest, redeemAuthCode } from "./pkce.js";
@@ -19,8 +19,14 @@ const app = express();
 // that terminates TLS -- honor X-Forwarded-Proto so req.protocol reflects
 // what the original client actually used, not the proxy-side hop. Without
 // this, every OAuth discovery URL and the WWW-Authenticate header advertise
-// http:// even when served over https://.
-app.set("trust proxy", true);
+// http:// even when served over https://. Only the configured number of proxy
+// hops is trusted.
+try {
+  app.set("trust proxy", parseProxyHops(process.env.TRUST_PROXY_HOPS));
+} catch {
+  console.error("Invalid configuration: TRUST_PROXY_HOPS");
+  process.exit(1);
+}
 
 // Do not advertise the framework in responses.
 app.disable("x-powered-by");

@@ -22,7 +22,7 @@ async function freePort() {
 
 // Starts the real entry point with placeholder configuration only. The working
 // directory is empty so that no local .env is picked up.
-async function startServer(t) {
+async function startServer(t, extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "onyxsrv-"));
   const port = await freePort();
   const child = spawn(process.execPath, [entry], {
@@ -37,6 +37,7 @@ async function startServer(t) {
       OAUTH_CLIENT_TEST_SECRET: "placeholder",
       OAUTH_CLIENT_TEST_USER_ID: "test-user",
       OAUTH_CLIENT_TEST_REDIRECT_URI: REDIRECT_URI,
+      ...extraEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -123,4 +124,18 @@ test("reading and removing a daily override reject invalid dates", { timeout: 20
       assert.equal(result.content[0].text, "date must be a valid date in YYYY-MM-DD format.");
     }
   }
+});
+
+test("discovery follows X-Forwarded-Proto by default and not with zero proxy hops", { timeout: 20000 }, async (t) => {
+  for (const [env, scheme] of [[{}, "https"], [{ TRUST_PROXY_HOPS: "0" }, "http"]]) {
+    const url = await startServer(t, env);
+    const res = await fetch(`${url}/.well-known/oauth-protected-resource`, {
+      headers: { "X-Forwarded-Proto": "https" },
+    });
+    assert.equal(new URL((await res.json()).resource).protocol, `${scheme}:`);
+  }
+});
+
+test("an invalid TRUST_PROXY_HOPS stops startup", { timeout: 20000 }, async (t) => {
+  await assert.rejects(startServer(t, { TRUST_PROXY_HOPS: "true" }), /Invalid configuration: TRUST_PROXY_HOPS/);
 });

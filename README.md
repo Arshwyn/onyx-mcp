@@ -33,6 +33,7 @@ Set these in `.env` (see `.env.example`).
 | `OAUTH_CLIENT_<N>_SECRET` | per client | OAuth client secret (e.g. `openssl rand -hex 32`). |
 | `OAUTH_CLIENT_<N>_USER_ID` | per client | Supabase user UUID this client acts as. |
 | `OAUTH_CLIENT_<N>_REDIRECT_URI` | per client | Exact callback URL of the connector. |
+| `TRUST_PROXY_HOPS` | no | Number of reverse proxies or tunnels in front of the server whose `X-Forwarded-*` headers are trusted, default `1`. `0` trusts none, so discovery URLs use `http://`. An invalid value stops startup. |
 | `CORS_ALLOWED_ORIGINS` | no | Comma-separated exact origins allowed to make cross-origin browser requests, e.g. `https://app.example.com`. Default empty: no CORS headers at all. Origins only (`https://host[:port]`, or `http://localhost[:port]`); no paths, trailing slashes or wildcards. An invalid entry stops startup. |
 | `PORT` | no | Listen port when run with `npm start`, default `10000`. With Docker Compose it only sets the host port; the container always listens on 10000. |
 | `BIND_ADDR` | no | Docker Compose only (`npm start` and bare `node` ignore it): host interface the published port binds to. Unset or empty means all interfaces, the same as before. Set a LAN address for LAN-only access, or `127.0.0.1` when a reverse proxy or tunnel runs on the same host. A loopback bind breaks a tunnel or proxy that reaches the container through the host's LAN address. Bracket IPv6 literals, e.g. `[::1]`. |
@@ -107,8 +108,9 @@ with a read-only root filesystem, all Linux capabilities dropped and
 ## TLS
 
 Run the server behind a reverse proxy or tunnel that terminates TLS and sets
-`X-Forwarded-Proto`. The server sets `trust proxy`, so OAuth discovery URLs use
-the public scheme and host of each request. Do not expose the plain HTTP port
+`X-Forwarded-Proto`. The server sets `trust proxy` to `TRUST_PROXY_HOPS`
+(default 1), so OAuth discovery URLs use the public scheme and host of each
+request. Do not expose the plain HTTP port
 directly to the internet.
 
 ## Connecting a claude.ai custom connector
@@ -248,9 +250,9 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   `user_id`. Keep `.env` private and out of version control.
 - `.env` should hold only the variables this app uses: Compose passes every
   key in it to the container.
-- The server sets `trust proxy`, so it trusts `X-Forwarded-*` headers from
-  any client. The reverse proxy or tunnel must be the only network route to
-  the server port; otherwise those headers can be spoofed.
+- The server trusts `X-Forwarded-*` headers from its immediate peer (up to
+  `TRUST_PROXY_HOPS` hops). The reverse proxy or tunnel must be the only network
+  route to the server port; otherwise those headers can be spoofed.
 - To rotate the Supabase service role key, generate a new one in the Supabase
   dashboard, update `SUPABASE_SERVICE_ROLE_KEY` in `.env`, and restart the
   server (`docker compose up -d`). Revoke the old key afterwards.
