@@ -47,8 +47,8 @@ app.use("/oauth", noStore);
 let corsOrigins;
 try {
   corsOrigins = parseAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS);
-} catch {
-  console.error("Invalid configuration: CORS_ALLOWED_ORIGINS");
+} catch (err) {
+  console.error(`Invalid configuration: ${err.message}`);
   process.exit(1);
 }
 app.use(corsAllowlist(corsOrigins));

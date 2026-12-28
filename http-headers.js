@@ -41,35 +41,37 @@ export const CORS_ALLOW_HEADERS =
 export const CORS_EXPOSE_HEADERS = "Mcp-Session-Id, WWW-Authenticate";
 export const CORS_MAX_AGE = "600";
 
-function isExactOrigin(entry) {
+// Returns the rule an entry breaks, or null for an exact, allowed origin.
+function originProblem(entry) {
+  if (entry.includes("*")) return "wildcards are not allowed";
   let url;
   try {
     url = new URL(entry);
   } catch {
-    return false;
+    return "not a URL";
   }
   // url.origin drops paths, queries, trailing slashes and userinfo, and
   // normalizes case and default ports; requiring an exact match rejects all
-  // of those. "null" and "*" fail to parse above.
-  if (url.origin !== entry || entry.includes("*")) return false;
-  if (url.protocol === "https:") return true;
-  return url.protocol === "http:" && url.hostname === "localhost";
+  // of those.
+  if (url.origin !== entry) return "not a bare origin (no path, trailing slash, userinfo, default port or uppercase)";
+  if (url.protocol === "https:") return null;
+  if (url.protocol === "http:" && url.hostname === "localhost") return null;
+  return "must use https, or http with the host localhost";
 }
 
 // Parses a comma-separated list of exact origins. Returns a de-duplicated
-// array (empty when unset or blank). Throws an Error naming only the
-// variable, never the offending value.
+// array (empty when unset or blank). Throws an Error naming the variable, the
+// entry's position and the failed rule, never the offending value.
 export function parseAllowedOrigins(raw) {
   if (raw === undefined || raw === null) return [];
   const entries = String(raw)
     .split(",")
     .map((e) => e.trim())
     .filter((e) => e !== "");
-  for (const entry of entries) {
-    if (!isExactOrigin(entry)) {
-      throw new Error("CORS_ALLOWED_ORIGINS contains an invalid origin");
-    }
-  }
+  entries.forEach((entry, i) => {
+    const problem = originProblem(entry);
+    if (problem) throw new Error(`CORS_ALLOWED_ORIGINS contains an invalid origin (entry ${i + 1}: ${problem})`);
+  });
   return [...new Set(entries)];
 }
 
