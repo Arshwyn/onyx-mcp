@@ -97,18 +97,16 @@ export function resolveExerciseId(exerciseId, customRow, globalRows) {
   return { id: String(pick.id), remapped: true };
 }
 
-// Decides which id to log. An id found in the exercise library is kept;
-// otherwise a merged custom exercise id is remapped. Lookups resolve to a row,
-// rows or null and throw on failure, in which case the id is kept as given.
+// Decides which id to log. An id found in the exercise library is kept, the
+// user's own custom id is kept or remapped if merged, and any other id is
+// flagged `unknown`. Lookups resolve to a row, rows or null and throw on
+// failure; failures are left to the caller so nothing is written.
 export async function resolveLogExerciseId(exerciseId, { findGlobal, findCustom, findByLibraryId }) {
   const id = String(exerciseId);
   const unchanged = { id, remapped: false };
-  try {
-    if (await findGlobal(id)) return unchanged;
-    const custom = await findCustom(id);
-    if (!custom || isEmpty(custom.library_id)) return unchanged;
-    return resolveExerciseId(id, custom, await findByLibraryId(custom.library_id));
-  } catch {
-    return unchanged;
-  }
+  if (await findGlobal(id)) return unchanged;
+  const custom = await findCustom(id);
+  if (!custom) return { ...unchanged, unknown: true };
+  if (isEmpty(custom.library_id)) return unchanged;
+  return resolveExerciseId(id, custom, await findByLibraryId(custom.library_id));
 }
