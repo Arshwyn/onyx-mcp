@@ -34,9 +34,9 @@ Set these in `.env` (see `.env.example`).
 | `OAUTH_CLIENT_<N>_SECRET` | per client | OAuth client secret (e.g. `openssl rand -hex 32`). |
 | `OAUTH_CLIENT_<N>_USER_ID` | per client | Supabase user UUID this client acts as. |
 | `OAUTH_CLIENT_<N>_REDIRECT_URI` | per client | Exact callback URL of the connector. |
-| `TRUST_PROXY_HOPS` | no | Number of reverse proxies or tunnels in front of the server whose `X-Forwarded-*` headers are trusted, default `1`. `0` trusts none, so discovery URLs use `http://`. An invalid value stops startup. |
+| `TRUST_PROXY_HOPS` | no | Whether to trust the `X-Forwarded-Proto` header of a reverse proxy or tunnel, default `1`. `0` trusts none, so discovery URLs use `http://`. Any value from `1` to `99` behaves the same, because only the protocol is read. An invalid value stops startup. |
 | `MCP_ALLOWED_HOSTS` | no | Comma-separated hostnames accepted in the `Host` header of the MCP endpoint (`POST /`, `POST /sse`), e.g. `mcp.example.com`. List every hostname clients connect through, as the server receives it (a proxy or tunnel may rewrite `Host`); ports are ignored. Hostnames only, no scheme, port, path or wildcard; an invalid entry stops startup. Default empty: any `Host` is accepted. |
-| `CORS_ALLOWED_ORIGINS` | no | Comma-separated exact origins allowed to make cross-origin browser requests, e.g. `https://app.example.com`. Default empty: no CORS headers at all. Origins only (`https://host[:port]`, or `http://localhost[:port]`); no paths, trailing slashes or wildcards. Plain `http` is accepted only for the hostname `localhost`, so `http://127.0.0.1` and `http://[::1]` entries are invalid. An invalid entry stops startup. |
+| `CORS_ALLOWED_ORIGINS` | no | Comma-separated exact origins allowed to make cross-origin browser requests, e.g. `https://app.example.com`. Default empty: no CORS headers at all. Origins only (`https://host[:port]`, or `http://localhost[:port]`); no paths, trailing slashes or wildcards. Plain `http` is accepted only for the hostname `localhost`, so `http://127.0.0.1` and `http://[::1]` entries are invalid. An invalid entry stops startup with a message naming its position and the rule it breaks. |
 | `PORT` | no | Listen port when run with `npm start`, default `10000`. With Docker Compose it only sets the host port; the container always listens on 10000. |
 | `BIND_ADDR` | no | Docker Compose only (`npm start` and bare `node` ignore it): host interface the published port binds to. Unset or empty means all interfaces, the same as before. Set a LAN address for LAN-only access, or `127.0.0.1` when a reverse proxy or tunnel runs on the same host. A loopback bind breaks a tunnel or proxy that reaches the container through the host's LAN address. Bracket IPv6 literals, e.g. `[::1]`. |
 
@@ -113,12 +113,24 @@ with a read-only root filesystem, all Linux capabilities dropped and
 health check that runs `node` to request `http://127.0.0.1:10000/` and fails on
 a non-200 response.
 
+### Updating Node
+
+The Node version is pinned to an exact patch release, so picking up a new one is
+a manual step:
+
+1. Change the tag in both `FROM` lines of the `Dockerfile` to the new
+   `node:<major>.<minor>.<patch>-trixie-slim` release, and update the version
+   named above.
+2. Run `npm test` (it checks that both stages use the same exact release).
+3. Rebuild with `docker compose build --pull`, then `docker compose up -d`.
+4. Check that the container reports healthy (`docker compose ps`).
+
 ## TLS
 
 Run the server behind a reverse proxy or tunnel that terminates TLS and sets
-`X-Forwarded-Proto`. The server sets `trust proxy` to `TRUST_PROXY_HOPS`
-(default 1), so OAuth discovery URLs use the public scheme and host of each
-request. Do not expose the plain HTTP port
+`X-Forwarded-Proto`. Unless `TRUST_PROXY_HOPS` is `0` (default `1`), OAuth
+discovery URLs use the public scheme and host of each request. Do not expose the
+plain HTTP port
 directly to the internet.
 
 ## Connecting a claude.ai custom connector
@@ -137,6 +149,10 @@ redirects back with `error=invalid_request`, and `/oauth/token` always checks
 the `code_verifier` against it. `plain` is not accepted. Refresh grants are
 not affected, and existing tokens keep working.
 
+Pending authorization codes are held in memory. Expired ones are removed, and
+each client keeps at most 20; a newer one drops the oldest. No request is
+refused because of this.
+
 Server-side connectors make no cross-origin browser requests and need no CORS
 configuration. A browser-based client must have its exact origin added to
 `CORS_ALLOWED_ORIGINS` (then restart).
@@ -148,7 +164,8 @@ grants (advertised in the discovery metadata). A successful code exchange
 returns a short-lived access token (1 hour) and a refresh token (90 days).
 Presenting the refresh token with the same client credentials returns a new
 access token and a new refresh token; the old refresh token stops working
-(rotation), and the 90-day lifetime restarts on each refresh. Reusing an
+(rotation), and the 90-day lifetime restarts on each refresh. Access tokens
+issued before a refresh stay valid until they expire (at most 1 hour). Reusing an
 already-rotated refresh token is rejected and ends that session. Connectors
 that support refresh therefore stay signed in without manual reconnects.
 
@@ -165,7 +182,8 @@ never written to disk. Authorization codes stay in memory (5 minutes). If the
 file cannot be read or written, the server logs a warning and keeps tokens in
 memory only, so a restart then requires re-authorizing. A failed write is
 retried on the next change and warned about once until one succeeds. A file
-that cannot be parsed is left untouched.
+that cannot be parsed, or whose entries are incomplete or of the wrong type, is
+left untouched.
 
 To sign every client out, stop the stack and delete the volume
 (`docker compose down -v`) or just `tokens.json`. Do not use `down -v` for
@@ -175,7 +193,9 @@ a new table and extra database privileges for a small, single-instance service.
 ## Daily overrides
 
 A date can have one override per user: either a routine or a rest day. All
-three override tools reject a `date` that is not a valid `YYYY-MM-DD`.
+three override tools reject a `date` that is not a valid `YYYY-MM-DD`. A
+`routineId` must be one of the signed-in user's routines. The upsert relies on
+the `daily_overrides` primary key on `(user_id, date)`.
 
 - `set_daily_override` takes `date` (`YYYY-MM-DD`), `routineId` (positive
   integer or null) and `isRest` (boolean, default `false`). With a `routineId`
@@ -197,6 +217,12 @@ three override tools reject a `date` that is not a valid `YYYY-MM-DD`.
 schema, on the row of the signed-in user. Other keys, including `user_id`, are
 not written and are named in the reply. A call with no recognised field
 returns an error.
+
+Values must match the input schema: the listed unit strings, booleans, finite
+numbers, at most 20 `timer_increments`, a `name` of at most 100 characters and a
+`mechanic_rep_defaults` object of at most 4 KB. `null` is passed on to the
+database. A wrong value rejects the whole call, names the field and writes
+nothing.
 
 ## Exercises
 
@@ -223,11 +249,18 @@ hidden, and only one row per `library_id` is listed.
 `log_lift` resolves a merged custom exercise id to the library exercise id
 before inserting, and says so in its success message. An id found in
 `global_exercises` is a library id and is logged unchanged. Any other id is
-looked up in `custom_exercises` for the current user only; unmerged custom ids,
-unknown ids and failed lookups are logged unchanged. This uses the
+looked up in `custom_exercises` for the current user only; an unmerged custom id
+of that user is logged unchanged, and every other id is rejected. If a lookup
+fails, nothing is logged. This uses the
 `custom_exercises.library_id` column from the Onyx merge migration; the
 `library_id`, `muscle_group`, `equipment` and `aliases` columns are optional
 and everything works without them.
+
+## Errors
+
+When a database query fails, the tool returns an error that names only the tool
+(read tools included, never an empty result). The detail is written to the
+server log.
 
 ## Testing
 
@@ -255,6 +288,9 @@ ignored, so clients keep working across restarts and redeploys without
 reconnecting. After authentication, `DELETE /` and `DELETE /sse` return 405,
 as do requests for a standalone stream: `GET /sse`, or `GET /` accepting
 `text/event-stream`.
+
+Because each request is served on its own, `notifications/cancelled` does not
+abort an earlier call; the call runs to completion.
 
 The older HTTP+SSE transport (MCP protocol 2024-11-05) is not supported;
 clients must use streamable HTTP.
