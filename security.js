@@ -24,3 +24,19 @@ export function parseProxyHops(raw) {
   if (!/^\d{1,2}$/.test(value)) throw new Error("TRUST_PROXY_HOPS must be an integer from 0 to 99");
   return Number(value);
 }
+
+// Comma-separated hostnames (no scheme, port or path) accepted in the Host
+// header. Unset or blank means no restriction.
+export function parseAllowedHosts(raw) {
+  const entries = String(raw ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  for (const entry of entries) {
+    let hostname;
+    try {
+      hostname = new URL(`http://${entry}`).hostname;
+    } catch { /* handled below */ }
+    if (hostname !== entry || entry.includes("*")) {
+      throw new Error("MCP_ALLOWED_HOSTS contains an invalid hostname");
+    }
+  }
+  return [...new Set(entries)];
+}
