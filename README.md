@@ -142,6 +142,11 @@ access token and a new refresh token; the old refresh token stops working
 already-rotated refresh token is rejected and ends that session. Connectors
 that support refresh therefore stay signed in without manual reconnects.
 
+When such reuse revokes a session, the server logs one warning starting with
+`Refresh token reuse detected`, with the client ID and no token material. That
+client then has to be re-authorized. A restart needs no reconnect, but after an
+update that changes the tool list the client may still need a refresh to see it.
+
 Access and refresh tokens are stored as SHA-256 hashes in a small JSON file
 (`/data/tokens.json`, mode 0600; override with `TOKEN_STORE_PATH`) on the
 `onyx-mcp-data` volume, so restarts and redeploys keep sessions. Raw tokens are
