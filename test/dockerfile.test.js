@@ -40,3 +40,12 @@ test("Dockerfile copies every local module reachable from index.js", () => {
   const missing = [...reachableFrom("index.js")].filter((f) => !copied.has(normalize(f)));
   assert.deepEqual(missing, []);
 });
+
+test("Dockerfile removes yarn from the runtime image", () => {
+  const dockerfile = readFileSync(join(root, "Dockerfile"), "utf8");
+  const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+  const rm = runtime.match(/rm -rf (?:.*\\\n)*.*/)[0];
+  for (const path of ["/usr/local/bin/yarn", "/usr/local/bin/yarnpkg", "/opt/yarn-v*"]) {
+    assert.ok(rm.split(/\s+/).includes(path), `${path} is not removed`);
+  }
+});
