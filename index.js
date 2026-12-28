@@ -1,10 +1,7 @@
 import 'dotenv/config';
 import express from "express";
-import crypto from "crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createClient } from '@supabase/supabase-js';
 import { validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
 import { listExercises, resolveExerciseId, isLibraryId } from "./exercises.js";
@@ -13,6 +10,7 @@ import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
 import { validateChallengeRequest, redeemAuthCode } from "./pkce.js";
 import { baselineHeaders, noStore, parseAllowedOrigins, corsAllowlist } from "./http-headers.js";
+import { createAuthenticator, getBaseUrl, mountMcpRoutes } from "./mcp-http.js";
 
 const app = express();
 
@@ -129,10 +127,6 @@ const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 // tokens are kept as hashes in a small file so restarts do not sign clients out.
 const AUTH_CODES = new Map();
 const TOKENS = createTokenStore({ filePath: process.env.TOKEN_STORE_PATH || DEFAULT_STORE_PATH });
-
-function getBaseUrl(req) {
-  return `${req.protocol}://${req.get("host")}`;
-}
 
 function getBasicAuthCredentials(req) {
   const header = req.headers.authorization || "";
@@ -343,10 +337,6 @@ function createOnyxServer(userId) {
   return server;
 }
 
-app.get("/", (req, res) => {
-  res.status(200).send("Onyx MCP Connector is online");
-});
-
 app.get("/.well-known/oauth-authorization-server", (req, res) => {
   const baseUrl = getBaseUrl(req);
   res.json({
@@ -451,141 +441,7 @@ app.post("/oauth/token", express.urlencoded({ extended: false }), express.json()
   res.json(tokenResponse(TOKENS.issue(client_id)));
 });
 
-// Shared by every /sse entry point (legacy SSE GET, Streamable HTTP
-// POST/DELETE) -- one auth path for the whole MCP surface, per the fix
-// this reuses rather than reimplements.
-function authenticateRequest(req, res) {
-  const authHeader = req.headers.authorization || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
-  const tokenEntry = token ? TOKENS.lookupAccess(token) : null;
-  const client = tokenEntry ? CLIENTS.get(tokenEntry.clientId) : null;
-  const userId = client ? client.userId : null;
-
-  if (!userId) {
-    console.warn(`${req.method} ${req.path} rejected: ${token ? "invalid or expired token" : "no bearer token"}`);
-    res.set("WWW-Authenticate", `Bearer resource_metadata="${getBaseUrl(req)}/.well-known/oauth-protected-resource"`);
-    res.status(401).send("Unauthorized");
-    return null;
-  }
-  return userId;
-}
-
-const activeTransports = new Map();
-
-// Legacy HTTP+SSE transport (MCP protocol 2024-11-05): GET opens a
-// long-lived stream, subsequent messages arrive via POST /messages/:sessionId.
-app.get("/sse", async (req, res) => {
-  const userId = authenticateRequest(req, res);
-  if (!userId) return;
-
-  const sessionId = crypto.randomUUID();
-
-  const transport = new SSEServerTransport(`/messages/${sessionId}`, res);
-  activeTransports.set(sessionId, transport);
-
-  transport.onclose = () => {
-    console.log(`Transport closed for session ${sessionId}`);
-    activeTransports.delete(sessionId);
-  };
-
-  const server = createOnyxServer(userId);
-
-  try {
-    await server.connect(transport);
-    console.log(`New MCP connection established for user ${userId} (Session: ${sessionId})`);
-  } catch (error) {
-    console.error("Failed to connect to MCP transport:", error);
-    res.status(500).send("MCP Connection Error");
-  }
-});
-
-app.post("/messages/:sessionId", async (req, res) => {
-  const sessionId = req.params.sessionId;
-  const transport = activeTransports.get(sessionId);
-
-  if (transport) {
-    await transport.handlePostMessage(req, res);
-  } else {
-    console.warn(`404 Warning: Message received for unknown session: ${logValue(sessionId)}`);
-    res.status(404).send("Session not found or expired.");
-  }
-});
-
-// Streamable HTTP transport (MCP protocol 2025-03-26+): a single endpoint
-// that accepts POST with a JSON-RPC body directly, session-scoped via the
-// Mcp-Session-Id header instead of a per-session URL. Mounted at both /sse
-// (the connector's configured URL) and / (empirically where Claude's
-// client actually sends MCP requests, per the request logging -- the
-// resource-metadata fix alone didn't change the path it targets). Express
-// dispatches by method, so this only ever receives the POST/DELETE
-// requests the existing GET /sse and GET / handlers don't.
-const streamableTransports = new Map();
-
-async function handleStreamablePost(req, res) {
-  const userId = authenticateRequest(req, res);
-  if (!userId) return;
-
-  const sessionIdHeader = req.headers["mcp-session-id"];
-  let transport;
-
-  if (sessionIdHeader && streamableTransports.has(sessionIdHeader)) {
-    const session = streamableTransports.get(sessionIdHeader);
-    if (session.userId !== userId) {
-      console.warn(`POST ${req.path} rejected: session ${logValue(sessionIdHeader)} does not belong to the authenticated user`);
-      return res.status(403).send("Forbidden");
-    }
-    transport = session.transport;
-  } else if (!sessionIdHeader && isInitializeRequest(req.body)) {
-    transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => crypto.randomUUID(),
-      onsessioninitialized: (sessionId) => {
-        console.log(`Streamable HTTP session initialized for user ${userId} (Session: ${sessionId})`);
-        streamableTransports.set(sessionId, { transport, userId });
-      },
-    });
-
-    transport.onclose = () => {
-      const sid = transport.sessionId;
-      if (sid) {
-        console.log(`Streamable HTTP transport closed for session ${sid}`);
-        streamableTransports.delete(sid);
-      }
-    };
-
-    const server = createOnyxServer(userId);
-    await server.connect(transport);
-  } else {
-    return res.status(400).json({
-      jsonrpc: "2.0",
-      error: { code: -32000, message: "Bad Request: No valid session ID provided" },
-      id: null,
-    });
-  }
-
-  await transport.handleRequest(req, res, req.body);
-}
-
-async function handleStreamableDelete(req, res) {
-  const userId = authenticateRequest(req, res);
-  if (!userId) return;
-
-  const sessionIdHeader = req.headers["mcp-session-id"];
-  const session = sessionIdHeader && streamableTransports.get(sessionIdHeader);
-
-  if (!session) {
-    return res.status(400).send("No transport found for that session");
-  }
-
-  if (session.userId !== userId) {
-    console.warn(`DELETE ${req.path} rejected: session ${logValue(sessionIdHeader)} does not belong to the authenticated user`);
-    return res.status(403).send("Forbidden");
-  }
-
-  await session.transport.handleRequest(req, res);
-}
-
-app.post(["/sse", "/"], express.json(), handleStreamablePost);
-app.delete(["/sse", "/"], handleStreamableDelete);
+mountMcpRoutes(app, { authenticate: createAuthenticator(TOKENS, CLIENTS), createServer: createOnyxServer });
 
 const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => console.log(`Onyx MCP running on port ${PORT}`));

@@ -1,0 +1,220 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import express from "express";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { createTokenStore } from "../token-store.js";
+import { createAuthenticator, mountMcpRoutes } from "../mcp-http.js";
+
+const CLIENTS = new Map([["c1", { userId: "user-1" }], ["c2", { userId: "user-2" }]]);
+const PATHS = ["/", "/sse"];
+
+// Tool that echoes the user id the server was built for.
+function fakeServer(userId) {
+  const server = new Server({ name: "fake", version: "1.0.0" }, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [{ name: "whoami", inputSchema: { type: "object" } }],
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async () => {
+    await new Promise((r) => setTimeout(r, 20));
+    return { content: [{ type: "text", text: userId }] };
+  });
+  return server;
+}
+
+async function start(t, tokens = createTokenStore(), clients = CLIENTS) {
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "warn", () => {});
+  const built = [];
+  const closed = [];
+  const app = express();
+  mountMcpRoutes(app, {
+    authenticate: createAuthenticator(tokens, clients),
+    createServer: (userId) => {
+      built.push(userId);
+      const server = fakeServer(userId);
+      server.onclose = () => closed.push(userId);
+      return server;
+    },
+  });
+  const listener = await new Promise((resolve) => {
+    const l = app.listen(0, "127.0.0.1", () => resolve(l));
+  });
+  const stop = () => new Promise((resolve) => {
+    listener.close(resolve);
+    listener.closeAllConnections();
+  });
+  t.after(stop);
+  const url = `http://127.0.0.1:${listener.address().port}`;
+  return { url, tokens, built, closed, stop };
+}
+
+function send(app, method, route, { token, headers = {}, body } = {}) {
+  return fetch(app.url + route, {
+    method,
+    headers: {
+      Accept: "application/json, text/event-stream",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+const rpc = (method, params = {}) => ({ jsonrpc: "2.0", id: 1, method, params });
+const INIT = rpc("initialize", {
+  protocolVersion: "2025-06-18",
+  capabilities: {},
+  clientInfo: { name: "test", version: "1" },
+});
+
+async function result(res) {
+  assert.equal(res.status, 200);
+  const data = (await res.text()).split("\n").find((l) => l.startsWith("data: "));
+  return JSON.parse(data.slice(6)).result;
+}
+
+test("initialize, tools/list and tools/call work without any session", async (t) => {
+  const app = await start(t);
+  const { accessToken: token } = app.tokens.issue("c1");
+  for (const route of PATHS) {
+    const init = await send(app, "POST", route, { token, body: INIT });
+    assert.equal(init.headers.get("mcp-session-id"), null);
+    assert.ok((await result(init)).serverInfo);
+    const list = await send(app, "POST", route, { token, body: rpc("tools/list") });
+    assert.equal((await result(list)).tools[0].name, "whoami");
+    const call = await send(app, "POST", route, { token, body: rpc("tools/call", { name: "whoami" }) });
+    assert.equal((await result(call)).content[0].text, "user-1");
+  }
+  assert.equal(app.built.length, 6);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(app.closed.length, 6);
+});
+
+test("a session id from before a restart still works", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcphttp-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, "tokens.json");
+
+  const first = await start(t, createTokenStore({ filePath }));
+  const { accessToken: token } = first.tokens.issue("c1");
+  await result(await send(first, "POST", "/", { token, body: INIT }));
+  await first.stop();
+
+  const second = await start(t, createTokenStore({ filePath }));
+  const headers = { "Mcp-Session-Id": "session-from-the-old-process", "Mcp-Protocol-Version": "2025-06-18" };
+  for (const route of PATHS) {
+    const list = await send(second, "POST", route, { token, headers, body: rpc("tools/list") });
+    assert.equal((await result(list)).tools.length, 1);
+    const note = await send(second, "POST", route, {
+      token, headers, body: { jsonrpc: "2.0", method: "notifications/initialized" },
+    });
+    assert.equal(note.status, 202);
+  }
+});
+
+test("DELETE and stream requests are refused with 405 after authentication", async (t) => {
+  const app = await start(t);
+  const { accessToken: token } = app.tokens.issue("c1");
+  const stream = { Accept: "text/event-stream" };
+  const cases = [
+    ["DELETE", "/", {}],
+    ["DELETE", "/sse", { "Mcp-Session-Id": "old" }],
+    ["GET", "/", stream],
+    ["GET", "/sse", { ...stream, "Mcp-Protocol-Version": "2025-06-18" }],
+    ["GET", "/sse", { ...stream, "Mcp-Session-Id": "old" }],
+  ];
+  for (const [method, route, headers] of cases) {
+    const res = await send(app, method, route, { token, headers });
+    assert.equal(res.status, 405, `${method} ${route}`);
+    assert.equal(res.headers.get("allow"), "POST");
+  }
+  assert.deepEqual(app.built, []);
+});
+
+test("GET / without an event stream Accept stays an open health check", async (t) => {
+  const app = await start(t);
+  const res = await fetch(`${app.url}/`);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "Onyx MCP Connector is online");
+});
+
+test("bad tokens get 401 with WWW-Authenticate and nothing is built", async (t) => {
+  let now = 1000;
+  const tokens = createTokenStore({ now: () => now, accessTtlMs: 100 });
+  const app = await start(t, tokens);
+  const expired = tokens.issue("c1").accessToken;
+  now += 100;
+  const orphan = tokens.issue("removed-client").accessToken;
+  const headers = { "Mcp-Session-Id": "old" };
+  const requests = [
+    ["POST", "/", { body: rpc("tools/list") }],
+    ["POST", "/sse", { body: rpc("tools/list") }],
+    ["DELETE", "/", {}],
+    ["DELETE", "/sse", {}],
+    ["GET", "/", { headers: { ...headers, Accept: "text/event-stream" } }],
+    ["GET", "/sse", { headers: { ...headers, Accept: "text/event-stream" } }],
+    ["GET", "/sse", { headers: { Accept: "text/event-stream" } }],
+  ];
+  for (const token of [undefined, "unknown", expired, orphan]) {
+    for (const [method, route, options] of requests) {
+      const res = await send(app, method, route, { headers, ...options, token });
+      assert.equal(res.status, 401, `${method} ${route}`);
+      assert.equal(
+        res.headers.get("www-authenticate"),
+        `Bearer resource_metadata="${app.url}/.well-known/oauth-protected-resource"`,
+      );
+    }
+  }
+  assert.deepEqual(app.built, []);
+});
+
+test("concurrent requests only ever reach their own user", async (t) => {
+  const app = await start(t);
+  const one = app.tokens.issue("c1").accessToken;
+  const two = app.tokens.issue("c2").accessToken;
+  const headers = { "Mcp-Session-Id": "shared-session-id" };
+  const call = (token) => send(app, "POST", "/", {
+    token, headers, body: rpc("tools/call", { name: "whoami" }),
+  }).then(result).then((r) => r.content[0].text);
+
+  assert.equal(await call(one), "user-1");
+  const tokens = Array.from({ length: 10 }, (_, i) => (i % 2 ? two : one));
+  const seen = await Promise.all(tokens.map(call));
+  assert.deepEqual(seen, tokens.map((t2) => (t2 === one ? "user-1" : "user-2")));
+});
+
+test("legacy SSE stream and its message endpoint still work", async (t) => {
+  const app = await start(t);
+  const { accessToken: token } = app.tokens.issue("c1");
+  const res = await send(app, "GET", "/sse", { token, headers: { Accept: "text/event-stream" } });
+  assert.equal(res.status, 200);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  const nextData = async () => {
+    for (;;) {
+      const match = buffer.match(/data: (.*)\n\n/);
+      if (match) {
+        buffer = buffer.slice(match.index + match[0].length);
+        return match[1];
+      }
+      const { value, done } = await reader.read();
+      assert.equal(done, false);
+      buffer += value;
+    }
+  };
+
+  const endpoint = await nextData();
+  assert.match(endpoint, /^\/messages\//);
+  const post = await send(app, "POST", endpoint, { body: rpc("tools/call", { name: "whoami" }) });
+  assert.equal(post.status, 202);
+  assert.equal(JSON.parse(await nextData()).result.content[0].text, "user-1");
+  await reader.cancel();
+
+  const unknown = await send(app, "POST", "/messages/unknown", { body: rpc("tools/list") });
+  assert.equal(unknown.status, 404);
+});
