@@ -71,3 +71,20 @@ test("redeemAuthCode rejects expired codes and client or redirect mismatch", () 
   assert.equal(redeemAuthCode(mk(), { ...ok, now: 50, redirectUri: "https://x/other" }).ok, false);
   assert.equal(redeemAuthCode(mk(), { ...ok, now: 50 }).ok, true);
 });
+
+test("redeemAuthCode reports why a code exchange failed", () => {
+  const mk = () => new Map([["c1", { clientId: "id", redirectUri: "https://x/cb", codeChallenge: CHALLENGE, expiresAt: 100 }]]);
+  const ok = { code: "c1", clientId: "id", redirectUri: "https://x/cb", codeVerifier: VERIFIER, now: 50 };
+  const cases = [
+    [{ code: "nope" }, "unknown code"],
+    [{ now: 101 }, "expired code"],
+    [{ clientId: "other" }, "client mismatch"],
+    [{ redirectUri: "https://x/other" }, "redirect_uri mismatch"],
+    [{ codeVerifier: undefined }, "missing code_verifier"],
+    [{ codeVerifier: "short" }, "malformed code_verifier"],
+    [{ codeVerifier: "x".repeat(43) }, "code_verifier mismatch"],
+  ];
+  for (const [change, reason] of cases) {
+    assert.deepEqual(redeemAuthCode(mk(), { ...ok, ...change }), { ok: false, reason });
+  }
+});

@@ -28,14 +28,18 @@ export function verifyCodeVerifier(storedChallenge, verifier) {
 }
 
 // Looks up and consumes an authorization code (one-time), then checks client,
-// redirect_uri, expiry and the PKCE verifier. Returns true only if all pass.
+// redirect_uri, expiry and the PKCE verifier. Returns { ok: true }, or
+// { ok: false, reason } with a reason meant for the server log only.
 export function redeemAuthCode(codes, { code, clientId, redirectUri, codeVerifier, now = Date.now() }) {
   const entry = codes.get(code);
-  if (!entry) return { ok: false, reason: "invalid_grant" };
+  if (!entry) return { ok: false, reason: "unknown code" };
   codes.delete(code);
-  if (entry.expiresAt < now || entry.clientId !== clientId || entry.redirectUri !== redirectUri) {
-    return { ok: false, reason: "invalid_grant" };
-  }
-  if (!verifyCodeVerifier(entry.codeChallenge, codeVerifier)) return { ok: false, reason: "pkce" };
+  const fail = (reason) => ({ ok: false, reason });
+  if (entry.expiresAt < now) return fail("expired code");
+  if (entry.clientId !== clientId) return fail("client mismatch");
+  if (entry.redirectUri !== redirectUri) return fail("redirect_uri mismatch");
+  if (typeof codeVerifier !== "string" || !codeVerifier) return fail("missing code_verifier");
+  if (!VERIFIER_RE.test(codeVerifier)) return fail("malformed code_verifier");
+  if (!verifyCodeVerifier(entry.codeChallenge, codeVerifier)) return fail("code_verifier mismatch");
   return { ok: true };
 }
