@@ -218,8 +218,19 @@ quoted test glob is not expanded and the run fails.
 - `GET /` health check
 - `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource`
 - `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` (authorization code and refresh grants; the authorization code grant requires PKCE)
-- `GET /sse` and `POST /messages/:sessionId` (SSE transport)
+- `GET /sse` and `POST /messages/:sessionId` (legacy SSE transport)
 - `POST /` and `POST /sse` (streamable HTTP transport)
+
+The streamable HTTP transport is stateless. Each request is authenticated and
+served on its own, no `Mcp-Session-Id` is issued and any sent by a client is
+ignored, so clients keep working across restarts and redeploys without
+reconnecting. After authentication, `DELETE /` and `DELETE /sse` return 405,
+as do requests for a standalone stream: `GET /` accepting `text/event-stream`,
+or `GET /sse` accepting it with an `Mcp-Protocol-Version` or `Mcp-Session-Id`
+header.
+
+The legacy SSE transport (`GET /sse` without those headers) is session based:
+its stream drops on restart and the client has to open a new one.
 
 CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
 
