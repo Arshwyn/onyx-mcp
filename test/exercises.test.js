@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listExercises, validateLimit, dedupeByLibraryId, resolveExerciseId, DEFAULT_LIMIT, MAX_LIMIT } from "../exercises.js";
+import { listExercises, validateLimit, dedupeByLibraryId, resolveExerciseId, resolveLogExerciseId, DEFAULT_LIMIT, MAX_LIMIT } from "../exercises.js";
 
 const G = [
   { id: "ex_1", name: "Bench Press", category: "Chest", mechanic: "compound", library_id: "bench-press", muscle_group: "Chest", equipment: "Barbell", aliases: ["flat bench"] },
@@ -37,12 +37,12 @@ test("limit truncates and total reports the full count", () => {
   assert.equal(r.limit, 2);
 });
 
-test("dedupe keeps ex_ row per library_id", () => {
+test("dedupe keeps the first row per library_id", () => {
   const d = dedupeByLibraryId(G);
   assert.equal(d.filter((e) => e.library_id === "bench-press").length, 1);
   assert.equal(d.find((e) => e.library_id === "bench-press").id, "ex_1");
   const reversed = dedupeByLibraryId([G[1], G[0]]);
-  assert.equal(reversed[0].id, "ex_1");
+  assert.deepEqual(reversed.map((e) => e.id), ["lib_bench-press"]);
 });
 
 test("merged custom exercises are hidden, unmerged kept with string id", () => {
@@ -110,20 +110,51 @@ const GL = [
   { id: "lib_only", library_id: "only-lib" },
 ];
 
-test("resolve: merged custom id maps to ex_ row", () => {
-  assert.deepEqual(resolveExerciseId("8", { id: 8, library_id: "bench-press" }, GL), { id: "ex_1", remapped: true });
-});
-
-test("resolve: falls back to lib_ row", () => {
+test("resolve: merged custom id maps to the first matching library row", () => {
+  assert.deepEqual(resolveExerciseId("8", { id: 8, library_id: "bench-press" }, GL), { id: "lib_bench-press", remapped: true });
   assert.deepEqual(resolveExerciseId("8", { library_id: "only-lib" }, GL), { id: "lib_only", remapped: true });
 });
 
-test("resolve: unmerged, missing, global and unknown stay unchanged", () => {
+test("resolve: unmerged, missing and unmatched stay unchanged", () => {
   assert.deepEqual(resolveExerciseId("8", { id: 8, library_id: null }, GL), { id: "8", remapped: false });
   assert.deepEqual(resolveExerciseId("8", { id: 8 }, GL), { id: "8", remapped: false });
   assert.deepEqual(resolveExerciseId("8", null, GL), { id: "8", remapped: false });
-  assert.deepEqual(resolveExerciseId("ex_1", { library_id: "only-lib" }, GL), { id: "ex_1", remapped: false });
-  assert.deepEqual(resolveExerciseId("lib_x", { library_id: "only-lib" }, GL), { id: "lib_x", remapped: false });
   assert.deepEqual(resolveExerciseId("8", { library_id: "gone" }, GL), { id: "8", remapped: false });
   assert.deepEqual(resolveExerciseId("8", { library_id: "bench-press" }, []), { id: "8", remapped: false });
+});
+
+function fakeLookups(custom, overrides = {}) {
+  return {
+    findGlobal: async (id) => GL.find((g) => g.id === id) || null,
+    findCustom: async (id) => custom.find((c) => c.id === id) || null,
+    findByLibraryId: async (lib) => GL.filter((g) => g.library_id === lib),
+    ...overrides,
+  };
+}
+
+test("log id: merged custom ids are remapped whatever their prefix", async () => {
+  for (const id of ["8", "ex_custom", "lib_custom"]) {
+    const lookups = fakeLookups([{ id, library_id: "only-lib" }]);
+    assert.deepEqual(await resolveLogExerciseId(id, lookups), { id: "lib_only", remapped: true });
+  }
+});
+
+test("log id: library ids are kept", async () => {
+  const lookups = fakeLookups([{ id: "ex_1", library_id: "only-lib" }]);
+  assert.deepEqual(await resolveLogExerciseId("ex_1", lookups), { id: "ex_1", remapped: false });
+});
+
+test("log id: unknown and unmerged ids are kept", async () => {
+  const lookups = fakeLookups([{ id: "8", library_id: null }]);
+  for (const id of ["8", "ex_404", "lib_404", "9"]) {
+    assert.deepEqual(await resolveLogExerciseId(id, lookups), { id, remapped: false });
+  }
+});
+
+test("log id: a failed lookup keeps the id", async () => {
+  const fail = async () => { throw new Error("lookup failed"); };
+  for (const name of ["findGlobal", "findCustom", "findByLibraryId"]) {
+    const lookups = fakeLookups([{ id: "8", library_id: "only-lib" }], { [name]: fail });
+    assert.deepEqual(await resolveLogExerciseId("8", lookups), { id: "8", remapped: false }, name);
+  }
 });

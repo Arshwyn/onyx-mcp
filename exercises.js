@@ -1,5 +1,5 @@
 // Pure helpers for get_exercises filtering and merged custom id resolution.
-// No I/O here so everything is unit-testable with plain arrays.
+// No I/O here (lookups are passed in) so everything is unit-testable with fakes.
 
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
@@ -25,21 +25,15 @@ export function validateLimit(limit) {
   return { ok: true, limit: Math.min(limit, MAX_LIMIT) };
 }
 
-// Library rows: one per library_id, preferring the legacy ex_* id (as the app does).
+// Library rows: one per library_id, first row wins.
 export function dedupeByLibraryId(globalRows) {
-  const byLib = new Map();
-  const out = [];
-  for (const row of globalRows) {
-    const lib = row.library_id;
-    if (!lib) { out.push(row); continue; }
-    const seen = byLib.get(lib);
-    if (!seen) { byLib.set(lib, row); out.push(row); continue; }
-    if (String(row.id).startsWith("ex_") && !String(seen.id).startsWith("ex_")) {
-      out[out.indexOf(seen)] = row;
-      byLib.set(lib, row);
-    }
-  }
-  return out;
+  const seen = new Set();
+  return globalRows.filter((row) => {
+    if (!row.library_id) return true;
+    if (seen.has(row.library_id)) return false;
+    seen.add(row.library_id);
+    return true;
+  });
 }
 
 // Lower is better; null means no match.
@@ -93,15 +87,28 @@ export function listExercises(globalRows, customRows, args = {}) {
   return { ok: true, total: ranked.length, returned: exercises.length, limit: lim.limit, exercises };
 }
 
-export const isLibraryId = (id) => /^(ex_|lib_)/.test(String(id));
-
 // customRow: the user's own custom_exercises row (or null/undefined).
 // Returns the id to insert and whether it was remapped.
 export function resolveExerciseId(exerciseId, customRow, globalRows) {
   const id = String(exerciseId);
-  if (isLibraryId(id) || !customRow || isEmpty(customRow.library_id)) return { id, remapped: false };
-  const matches = (globalRows || []).filter((g) => g.library_id === customRow.library_id);
-  if (matches.length === 0) return { id, remapped: false };
-  const pick = matches.find((g) => String(g.id).startsWith("ex_")) || matches[0];
+  if (!customRow || isEmpty(customRow.library_id)) return { id, remapped: false };
+  const pick = (globalRows || []).find((g) => g.library_id === customRow.library_id);
+  if (!pick) return { id, remapped: false };
   return { id: String(pick.id), remapped: true };
+}
+
+// Decides which id to log. An id found in the exercise library is kept;
+// otherwise a merged custom exercise id is remapped. Lookups resolve to a row,
+// rows or null and throw on failure, in which case the id is kept as given.
+export async function resolveLogExerciseId(exerciseId, { findGlobal, findCustom, findByLibraryId }) {
+  const id = String(exerciseId);
+  const unchanged = { id, remapped: false };
+  try {
+    if (await findGlobal(id)) return unchanged;
+    const custom = await findCustom(id);
+    if (!custom || isEmpty(custom.library_id)) return unchanged;
+    return resolveExerciseId(id, custom, await findByLibraryId(custom.library_id));
+  } catch {
+    return unchanged;
+  }
 }
