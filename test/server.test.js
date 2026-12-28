@@ -60,8 +60,8 @@ async function startServer(t) {
   return `http://127.0.0.1:${port}`;
 }
 
-test("authorize, token exchange and an MCP request work against index.js", { timeout: 20000 }, async (t) => {
-  const url = await startServer(t);
+// Runs the full authorization-code flow and returns an access token.
+async function getAccessToken(url) {
   const verifier = crypto.randomBytes(32).toString("hex");
   const query = new URLSearchParams({
     client_id: "test-client",
@@ -88,16 +88,39 @@ test("authorize, token exchange and an MCP request work against index.js", { tim
   });
   assert.equal(exchange.status, 200);
   const { access_token } = await exchange.json();
+  return access_token;
+}
 
-  const list = await fetch(`${url}/`, {
+function mcpRequest(url, token, method, params) {
+  return fetch(`${url}/`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${access_token}`,
+      Authorization: `Bearer ${token}`,
       Accept: "application/json, text/event-stream",
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
+}
+
+test("authorize, token exchange and an MCP request work against index.js", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const list = await mcpRequest(url, await getAccessToken(url), "tools/list");
   assert.equal(list.status, 200);
   assert.match(await list.text(), /get_exercises/);
+});
+
+test("reading and removing a daily override reject invalid dates", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const token = await getAccessToken(url);
+
+  for (const name of ["get_daily_override", "remove_daily_override"]) {
+    for (const args of [{}, { date: "tomorrow" }, { date: "2026-02-30" }]) {
+      const res = await mcpRequest(url, token, "tools/call", { name, arguments: args });
+      const text = await res.text();
+      const { result } = JSON.parse(text.match(/\{.*\}/)[0]);
+      assert.equal(result.isError, true, `${name} ${JSON.stringify(args)}`);
+      assert.equal(result.content[0].text, "date must be a valid date in YYYY-MM-DD format.");
+    }
+  }
 });

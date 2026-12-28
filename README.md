@@ -163,7 +163,8 @@ a new table and extra database privileges for a small, single-instance service.
 
 ## Daily overrides
 
-A date can have one override per user: either a routine or a rest day.
+A date can have one override per user: either a routine or a rest day. All
+three override tools reject a `date` that is not a valid `YYYY-MM-DD`.
 
 - `set_daily_override` takes `date` (`YYYY-MM-DD`), `routineId` (positive
   integer or null) and `isRest` (boolean, default `false`). With a `routineId`
