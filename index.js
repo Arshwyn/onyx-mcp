@@ -20,8 +20,8 @@ const app = express();
 // that terminates TLS -- honor X-Forwarded-Proto so req.protocol reflects
 // what the original client actually used, not the proxy-side hop. Without
 // this, every OAuth discovery URL and the WWW-Authenticate header advertise
-// http:// even when served over https://. Only the configured number of proxy
-// hops is trusted.
+// http:// even when served over https://. Only the protocol is read, so any
+// non-zero TRUST_PROXY_HOPS behaves the same; 0 trusts no proxy.
 try {
   app.set("trust proxy", parseProxyHops(process.env.TRUST_PROXY_HOPS));
 } catch {
