@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -165,4 +166,55 @@ test("authorize only echoes a string state", { timeout: 20000 }, async (t) => {
     assert.ok(location.searchParams.get("code"));
     assert.equal(location.searchParams.get("state"), null, state);
   }
+});
+
+// A stand-in for the Supabase REST API that records every request.
+async function startFakeSupabase(t) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const url = new URL(req.url, "http://localhost");
+      requests.push({
+        method: req.method,
+        table: url.pathname.split("/").pop(),
+        query: url.searchParams,
+        body: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("[]");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => {
+    server.closeAllConnections();
+    server.close(resolve);
+  }));
+  return { url: `http://127.0.0.1:${server.address().port}`, requests };
+}
+
+async function callTool(url, token, name, args) {
+  const res = await mcpRequest(url, token, "tools/call", { name, arguments: args });
+  return JSON.parse((await res.text()).match(/\{.*\}/)[0]).result;
+}
+
+test("a settings update writes only known columns for the signed-in user", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t);
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+
+  const result = await callTool(url, token, "update_user_settings", {
+    settings: { user_id: "someone-else", weight_unit: "kg", show_timer: false, name: null, extra: 1 },
+  });
+  assert.notEqual(result.isError, true);
+  assert.match(result.content[0].text, /Ignored unrecognised fields: user_id, extra\./);
+  assert.equal(fake.requests.length, 1);
+  assert.deepEqual(fake.requests[0].body, { user_id: "test-user", weight_unit: "kg", show_timer: false, name: null });
+
+  for (const args of [{}, { settings: null }, { settings: "kg" }, { settings: [] }, { settings: { user_id: "someone-else" } }]) {
+    const rejected = await callTool(url, token, "update_user_settings", args);
+    assert.equal(rejected.isError, true, JSON.stringify(args));
+  }
+  assert.equal(fake.requests.length, 1);
 });
