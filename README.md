@@ -35,7 +35,7 @@ Set these in `.env` (see `.env.example`).
 | `OAUTH_CLIENT_<N>_REDIRECT_URI` | per client | Exact callback URL of the connector. |
 | `TRUST_PROXY_HOPS` | no | Number of reverse proxies or tunnels in front of the server whose `X-Forwarded-*` headers are trusted, default `1`. `0` trusts none, so discovery URLs use `http://`. An invalid value stops startup. |
 | `MCP_ALLOWED_HOSTS` | no | Comma-separated hostnames accepted in the `Host` header of the MCP endpoint (`POST /`, `POST /sse`), e.g. `mcp.example.com`. List every hostname clients connect through, as the server receives it (a proxy or tunnel may rewrite `Host`); ports are ignored. Hostnames only, no scheme, port, path or wildcard; an invalid entry stops startup. Default empty: any `Host` is accepted. |
-| `CORS_ALLOWED_ORIGINS` | no | Comma-separated exact origins allowed to make cross-origin browser requests, e.g. `https://app.example.com`. Default empty: no CORS headers at all. Origins only (`https://host[:port]`, or `http://localhost[:port]`); no paths, trailing slashes or wildcards. An invalid entry stops startup. |
+| `CORS_ALLOWED_ORIGINS` | no | Comma-separated exact origins allowed to make cross-origin browser requests, e.g. `https://app.example.com`. Default empty: no CORS headers at all. Origins only (`https://host[:port]`, or `http://localhost[:port]`); no paths, trailing slashes or wildcards. Plain `http` is accepted only for the hostname `localhost`, so `http://127.0.0.1` and `http://[::1]` entries are invalid. An invalid entry stops startup. |
 | `PORT` | no | Listen port when run with `npm start`, default `10000`. With Docker Compose it only sets the host port; the container always listens on 10000. |
 | `BIND_ADDR` | no | Docker Compose only (`npm start` and bare `node` ignore it): host interface the published port binds to. Unset or empty means all interfaces, the same as before. Set a LAN address for LAN-only access, or `127.0.0.1` when a reverse proxy or tunnel runs on the same host. A loopback bind breaks a tunnel or proxy that reaches the container through the host's LAN address. Bracket IPv6 literals, e.g. `[::1]`. |
 
@@ -92,12 +92,14 @@ Compose only), for example `BIND_ADDR=192.0.2.10 docker compose up -d` for a
 LAN address, or `BIND_ADDR=127.0.0.1` when a proxy or tunnel runs on the same
 host. Unset or empty publishes on all interfaces, exactly as before. Bracket
 IPv6 literals (`BIND_ADDR=[::1]`). As with `IMAGE_TAG`, prefer the shell over
-`.env`, because Compose passes every `.env` key into the container. A loopback
+`.env`, because Compose passes every `.env` key into the container. To make it
+persistent, export it in the shell profile (or a wrapper script) of the account
+that runs Compose, so every later `docker compose up` sees it. A loopback
 bind is unreachable for a tunnel or proxy that connects via the host's LAN
 address.
 
 A `.env` file must exist next to `docker-compose.yml`, otherwise `docker compose up` fails. Compose reads it via `env_file`, so any `OAUTH_CLIENT_*` key is passed
-through, so keep only application variables in that file. The container listens on 10000; the host port is `${PORT:-10000}`.
+through, so keep only application variables in that file. The container listens on 10000; the host port is `${PORT:-10000}`, bound on `BIND_ADDR` if set.
 
 The container is hardened: it runs as the unprivileged `node` user (uid 1000),
 with a read-only root filesystem, all Linux capabilities dropped and
