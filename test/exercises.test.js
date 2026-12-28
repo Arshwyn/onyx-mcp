@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { listExercises, validateLimit, dedupeByLibraryId, resolveExerciseId, DEFAULT_LIMIT, MAX_LIMIT } from "../exercises.js";
+
+const G = [
+  { id: "ex_1", name: "Bench Press", category: "Chest", mechanic: "compound", library_id: "bench-press", muscle_group: "Chest", equipment: "Barbell", aliases: ["flat bench"] },
+  { id: "lib_bench-press", name: "Bench Press", category: "Chest", library_id: "bench-press", muscle_group: "Chest", equipment: "Barbell" },
+  { id: "lib_incline-bench", name: "Incline Bench Press", category: "Chest", library_id: "incline-bench", muscle_group: "Chest", equipment: "Barbell" },
+  { id: "lib_db-curl", name: "Dumbbell Curl", category: "Arms", library_id: "db-curl", muscle_group: "Biceps", equipment: "Dumbbell", aliases: ["bicep curl"] },
+  { id: "ex_9", name: "Pull-Up", category: "Back", mechanic: "compound" },
+];
+const C = [
+  { id: 7, name: "My Curl Variation", category: "Custom", user_id: "u1" },
+  { id: 8, name: "Merged Bench", category: "Custom", user_id: "u1", library_id: "bench-press" },
+];
+
+test("no args lists everything visible, sorted, object shape", () => {
+  const r = listExercises(G, C);
+  assert.equal(r.total, 5);
+  assert.equal(r.returned, 5);
+  assert.equal(r.limit, DEFAULT_LIMIT);
+  assert.deepEqual(r.exercises.map((e) => e.name), ["Bench Press", "Dumbbell Curl", "Incline Bench Press", "My Curl Variation", "Pull-Up"]);
+});
+
+test("limit validation", () => {
+  assert.equal(validateLimit(undefined).limit, DEFAULT_LIMIT);
+  assert.equal(validateLimit(500).limit, MAX_LIMIT);
+  assert.equal(validateLimit(10).limit, 10);
+  for (const bad of [0, -1, 1.5, "5", NaN]) assert.equal(validateLimit(bad).ok, false);
+  assert.equal(listExercises(G, C, { limit: 0 }).ok, false);
+});
+
+test("limit truncates and total reports the full count", () => {
+  const r = listExercises(G, C, { limit: 2 });
+  assert.equal(r.returned, 2);
+  assert.equal(r.total, 5);
+  assert.equal(r.limit, 2);
+});
+
+test("dedupe keeps ex_ row per library_id", () => {
+  const d = dedupeByLibraryId(G);
+  assert.equal(d.filter((e) => e.library_id === "bench-press").length, 1);
+  assert.equal(d.find((e) => e.library_id === "bench-press").id, "ex_1");
+  const reversed = dedupeByLibraryId([G[1], G[0]]);
+  assert.equal(reversed[0].id, "ex_1");
+});
+
+test("merged custom exercises are hidden, unmerged kept with string id", () => {
+  const r = listExercises(G, C);
+  assert.ok(!r.exercises.some((e) => e.name === "Merged Bench"));
+  assert.equal(r.exercises.find((e) => e.name === "My Curl Variation").id, "7");
+});
+
+test("query is case and punctuation insensitive", () => {
+  assert.equal(listExercises(G, C, { query: "PULL UP" }).exercises[0].name, "Pull-Up");
+  assert.equal(listExercises(G, C, { query: "pull-up" }).total, 1);
+  assert.equal(listExercises(G, C, { query: "   " }).total, 5);
+});
+
+test("query requires all words", () => {
+  assert.deepEqual(listExercises(G, C, { query: "incline press" }).exercises.map((e) => e.name), ["Incline Bench Press"]);
+  assert.equal(listExercises(G, C, { query: "incline squat" }).total, 0);
+});
+
+test("query ranking: exact, prefix, word prefix, substring, alias", () => {
+  const rows = [
+    { id: "a", name: "Zed Curl Bar" },
+    { id: "b", name: "Curl" },
+    { id: "c", name: "Curling Stone" },
+    { id: "d", name: "Preacher Curl" },
+    { id: "e", name: "Xcurlx" },
+    { id: "f", name: "Hammer", aliases: ["curl"] },
+  ];
+  const names = listExercises(rows, [], { query: "curl" }).exercises.map((e) => e.name);
+  assert.deepEqual(names, ["Curl", "Curling Stone", "Preacher Curl", "Zed Curl Bar", "Xcurlx", "Hammer"]);
+});
+
+test("aliases match, as array or comma string", () => {
+  assert.equal(listExercises(G, C, { query: "flat bench" }).exercises[0].id, "ex_1");
+  const r = listExercises([{ id: "x", name: "Foo", aliases: "alpha, beta" }], [], { query: "beta" });
+  assert.equal(r.total, 1);
+});
+
+test("muscle_group falls back to category and is exact", () => {
+  assert.deepEqual(listExercises(G, C, { muscle_group: "back" }).exercises.map((e) => e.name), ["Pull-Up"]);
+  assert.deepEqual(listExercises(G, C, { muscle_group: "BICEPS" }).exercises.map((e) => e.name), ["Dumbbell Curl"]);
+  assert.equal(listExercises(G, C, { muscle_group: "bic" }).total, 0);
+});
+
+test("equipment filter and combinations", () => {
+  assert.equal(listExercises(G, C, { equipment: "barbell" }).total, 2);
+  assert.deepEqual(listExercises(G, C, { equipment: "barbell", muscle_group: "chest", query: "incline" }).exercises.map((e) => e.name), ["Incline Bench Press"]);
+  assert.equal(listExercises(G, C, { equipment: "dumbbell", muscle_group: "chest" }).total, 0);
+});
+
+test("output carries only listed fields and omits empty ones", () => {
+  const r = listExercises([{ id: "ex_1", name: "A", category: "X", mechanic: null, aliases: [], secret: "no", created_at: "t" }], []);
+  assert.deepEqual(r.exercises[0], { id: "ex_1", name: "A", category: "X" });
+});
+
+test("missing columns tolerated", () => {
+  const r = listExercises([{ id: "ex_1", name: "A" }], [{ id: 1, name: "B" }], { query: "a", muscle_group: "x" });
+  assert.equal(r.total, 0);
+  assert.equal(listExercises([{ id: "ex_1", name: "A" }], [{ id: 1, name: "B" }]).total, 2);
+});
+
+const GL = [
+  { id: "lib_bench-press", library_id: "bench-press" },
+  { id: "ex_1", library_id: "bench-press" },
+  { id: "lib_only", library_id: "only-lib" },
+];
+
+test("resolve: merged custom id maps to ex_ row", () => {
+  assert.deepEqual(resolveExerciseId("8", { id: 8, library_id: "bench-press" }, GL), { id: "ex_1", remapped: true });
+});
+
+test("resolve: falls back to lib_ row", () => {
+  assert.deepEqual(resolveExerciseId("8", { library_id: "only-lib" }, GL), { id: "lib_only", remapped: true });
+});
+
+test("resolve: unmerged, missing, global and unknown stay unchanged", () => {
+  assert.deepEqual(resolveExerciseId("8", { id: 8, library_id: null }, GL), { id: "8", remapped: false });
+  assert.deepEqual(resolveExerciseId("8", { id: 8 }, GL), { id: "8", remapped: false });
+  assert.deepEqual(resolveExerciseId("8", null, GL), { id: "8", remapped: false });
+  assert.deepEqual(resolveExerciseId("ex_1", { library_id: "only-lib" }, GL), { id: "ex_1", remapped: false });
+  assert.deepEqual(resolveExerciseId("lib_x", { library_id: "only-lib" }, GL), { id: "lib_x", remapped: false });
+  assert.deepEqual(resolveExerciseId("8", { library_id: "gone" }, GL), { id: "8", remapped: false });
+  assert.deepEqual(resolveExerciseId("8", { library_id: "bench-press" }, []), { id: "8", remapped: false });
+});
