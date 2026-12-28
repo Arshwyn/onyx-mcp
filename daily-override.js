@@ -7,6 +7,8 @@
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+export const INVALID_DATE_MESSAGE = "date must be a valid date in YYYY-MM-DD format.";
+
 export function isValidDate(date) {
   if (typeof date !== "string" || !DATE_RE.test(date)) return false;
   const parsed = new Date(`${date}T00:00:00Z`);
@@ -18,7 +20,7 @@ export function validateSetOverride(args) {
   const { date, routineId, isRest } = args || {};
 
   if (!isValidDate(date)) {
-    return { ok: false, error: "date must be a valid date in YYYY-MM-DD format." };
+    return { ok: false, error: INVALID_DATE_MESSAGE };
   }
   if (isRest !== undefined && isRest !== null && typeof isRest !== "boolean") {
     return { ok: false, error: "isRest must be a boolean." };

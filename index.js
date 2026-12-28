@@ -4,7 +4,7 @@ import crypto from "crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createClient } from '@supabase/supabase-js';
-import { validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
+import { isValidDate, INVALID_DATE_MESSAGE, validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
 import { listExercises, resolveExerciseId, isLibraryId } from "./exercises.js";
 import { secretsMatch, logValue } from "./security.js";
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
@@ -301,6 +301,7 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: `Body weight log deleted.` }] };
         }
         case "get_daily_override": {
+          if (!isValidDate(args.date)) return { content: [{ type: "text", text: INVALID_DATE_MESSAGE }], isError: true };
           const { data, error } = await supabase.from('daily_overrides').select(OVERRIDE_SELECT).eq('user_id', userId).eq('date', args.date).maybeSingle();
           if (error && error.code !== 'PGRST116') throw error;
           return { content: [{ type: "text", text: JSON.stringify(formatOverrideResponse(data)) }] };
@@ -313,6 +314,7 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: setOverrideMessage(parsed) }] };
         }
         case "remove_daily_override": {
+          if (!isValidDate(args.date)) return { content: [{ type: "text", text: INVALID_DATE_MESSAGE }], isError: true };
           const { error } = await supabase.from('daily_overrides').delete().eq('user_id', userId).eq('date', args.date);
           if (error) throw error;
           return { content: [{ type: "text", text: `Removed custom override.` }] };
