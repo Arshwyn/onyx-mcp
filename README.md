@@ -203,9 +203,10 @@ empty values. Custom exercises merged into the library (`library_id` set) are
 hidden, and only one row per `library_id` is listed.
 
 `log_lift` resolves a merged custom exercise id to the library exercise id
-before inserting, and says so in its success message. It looks the id up in
-`custom_exercises` for the current user only; unmerged custom ids, library
-ids, unknown ids and failed lookups are logged unchanged. This uses the
+before inserting, and says so in its success message. An id found in
+`global_exercises` is a library id and is logged unchanged. Any other id is
+looked up in `custom_exercises` for the current user only; unmerged custom ids,
+unknown ids and failed lookups are logged unchanged. This uses the
 `custom_exercises.library_id` column from the Onyx merge migration; the
 `library_id`, `muscle_group`, `equipment` and `aliases` columns are optional
 and everything works without them.

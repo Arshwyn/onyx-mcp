@@ -5,7 +5,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createClient } from '@supabase/supabase-js';
 import { isValidDate, INVALID_DATE_MESSAGE, validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
-import { listExercises, resolveExerciseId, isLibraryId } from "./exercises.js";
+import { listExercises, resolveLogExerciseId } from "./exercises.js";
 import { secretsMatch, logValue } from "./security.js";
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
@@ -203,17 +203,16 @@ function createOnyxServer(userId) {
         case "log_lift": {
           // A merged custom exercise id is remapped to its library id; any lookup
           // problem falls back to the id as given.
-          let exerciseId = String(args.exerciseId);
-          let remapped = false;
-          if (!isLibraryId(exerciseId)) {
-            try {
-              const { data: custom } = await supabase.from('custom_exercises').select('*').eq('id', exerciseId).eq('user_id', userId).maybeSingle();
-              if (custom && custom.library_id) {
-                const { data: globals } = await supabase.from('global_exercises').select('id, library_id').eq('library_id', custom.library_id);
-                ({ id: exerciseId, remapped } = resolveExerciseId(exerciseId, custom, globals || []));
-              }
-            } catch { /* keep the id as given */ }
-          }
+          const rows = async (query) => {
+            const { data, error } = await query;
+            if (error) throw error;
+            return data;
+          };
+          const { id: exerciseId, remapped } = await resolveLogExerciseId(args.exerciseId, {
+            findGlobal: (id) => rows(supabase.from('global_exercises').select('id').eq('id', id).maybeSingle()),
+            findCustom: (id) => rows(supabase.from('custom_exercises').select('*').eq('id', id).eq('user_id', userId).maybeSingle()),
+            findByLibraryId: (libraryId) => rows(supabase.from('global_exercises').select('id, library_id').eq('library_id', libraryId)),
+          });
           const { error } = await supabase.from('workout_logs').insert([{ user_id: userId, date: args.date, exercise_id: exerciseId, sets: args.sets }]);
           if (error) throw error;
           return { content: [{ type: "text", text: remapped ? `Lift logged successfully (merged exercise resolved to library id ${exerciseId}).` : "Lift logged successfully." }] };
