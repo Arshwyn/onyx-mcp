@@ -144,8 +144,9 @@ that support refresh therefore stay signed in without manual reconnects.
 
 When such reuse revokes a session, the server logs one warning starting with
 `Refresh token reuse detected`, with the client ID and no token material. That
-client then has to be re-authorized. A restart needs no reconnect, but after an
-update that changes the tool list the client may still need a refresh to see it.
+client then has to be re-authorized. Streamable HTTP clients need no reconnect
+after a restart (a legacy SSE stream does drop), but after an update that changes
+the tool list a client may still need a refresh to see it.
 
 Access and refresh tokens are stored as SHA-256 hashes in a small JSON file
 (`/data/tokens.json`, mode 0600; override with `TOKEN_STORE_PATH`) on the
