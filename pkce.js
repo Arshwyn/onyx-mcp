@@ -27,6 +27,21 @@ export function verifyCodeVerifier(storedChallenge, verifier) {
   return crypto.timingSafeEqual(computed, stored);
 }
 
+export const MAX_PENDING_CODES = 20;
+
+// Adds a pending authorization code. Expired codes are pruned and each client
+// keeps at most MAX_PENDING_CODES, the oldest dropped first (Map insertion
+// order), so memory stays bounded without refusing a request.
+export function storeAuthCode(codes, code, entry, now = Date.now()) {
+  const own = [];
+  for (const [key, e] of codes) {
+    if (e.expiresAt < now) codes.delete(key);
+    else if (e.clientId === entry.clientId) own.push(key);
+  }
+  for (const key of own.slice(0, Math.max(0, own.length - MAX_PENDING_CODES + 1))) codes.delete(key);
+  codes.set(code, entry);
+}
+
 // Looks up and consumes an authorization code (one-time), then checks client,
 // redirect_uri, expiry and the PKCE verifier. Returns { ok: true }, or
 // { ok: false, reason } with a reason meant for the server log only.

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { challengeFromVerifier, validateChallengeRequest, verifyCodeVerifier, redeemAuthCode } from "../pkce.js";
+import { challengeFromVerifier, validateChallengeRequest, verifyCodeVerifier, redeemAuthCode, storeAuthCode, MAX_PENDING_CODES } from "../pkce.js";
 
 // RFC 7636 appendix B test vector.
 const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -87,4 +87,23 @@ test("redeemAuthCode reports why a code exchange failed", () => {
   for (const [change, reason] of cases) {
     assert.deepEqual(redeemAuthCode(mk(), { ...ok, ...change }), { ok: false, reason });
   }
+});
+
+const pending = (clientId, expiresAt = 1000) => ({ clientId, expiresAt });
+
+test("storeAuthCode prunes expired codes", () => {
+  const codes = new Map([["old", pending("a", 10)], ["live", pending("b")]]);
+  storeAuthCode(codes, "new", pending("a"), 50);
+  assert.deepEqual([...codes.keys()], ["live", "new"]);
+});
+
+test("storeAuthCode keeps a bounded number of codes per client, dropping the oldest", () => {
+  assert.equal(MAX_PENDING_CODES, 20);
+  const codes = new Map();
+  storeAuthCode(codes, "other", pending("b"), 0);
+  for (let i = 0; i < MAX_PENDING_CODES + 2; i++) storeAuthCode(codes, `a${i}`, pending("a"), 0);
+  assert.equal(codes.size, MAX_PENDING_CODES + 1);
+  assert.ok(codes.has("other"));
+  assert.ok(!codes.has("a0") && !codes.has("a1"));
+  assert.ok(codes.has("a2") && codes.has(`a${MAX_PENDING_CODES + 1}`));
 });
