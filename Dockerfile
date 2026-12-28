@@ -13,14 +13,18 @@ WORKDIR /app
 RUN rm -rf /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/lib/node_modules/npm \
       /usr/local/lib/node_modules/corepack \
- && for p in npm npx corepack; do \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* \
+ && for p in npm npx corepack yarn yarnpkg; do \
       if [ -e "/usr/local/bin/$p" ] || [ -L "/usr/local/bin/$p" ]; then \
         echo "failed to remove $p" >&2; exit 1; \
       fi; \
     done \
  && if [ -e /usr/local/lib/node_modules/npm ] || [ -e /usr/local/lib/node_modules/corepack ]; then \
       echo "failed to remove package dirs" >&2; exit 1; \
-    fi
+    fi \
+ && for d in /opt/yarn-v*; do \
+      if [ -e "$d" ]; then echo "failed to remove $d" >&2; exit 1; fi; \
+    done
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY index.js daily-override.js exercises.js security.js http-headers.js token-store.js oauth-token.js pkce.js mcp-http.js ./
