@@ -5,8 +5,9 @@ workout tracker to MCP clients such as a claude.ai custom connector. It
 provides tools to read and write exercises, lifting and cardio logs,
 routines, body weight, measurements, daily overrides (a routine override or
 a rest day) and user settings.
-Access is protected by an OAuth 2.0 authorization-code flow with required PKCE (S256 only) and
-rotating refresh tokens; each configured client is bound to one Supabase user.
+Access is protected by an OAuth 2.0 authorization-code flow with required PKCE
+(S256 only) and rotating refresh tokens; each configured client is bound to one
+Supabase user.
 
 ## Prerequisites
 
@@ -98,15 +99,19 @@ that runs Compose, so every later `docker compose up` sees it. A loopback
 bind is unreachable for a tunnel or proxy that connects via the host's LAN
 address.
 
-A `.env` file must exist next to `docker-compose.yml`, otherwise `docker compose up` fails. Compose reads it via `env_file`, so any `OAUTH_CLIENT_*` key is passed
-through, so keep only application variables in that file. The container listens on 10000; the host port is `${PORT:-10000}`, bound on `BIND_ADDR` if set.
+A `.env` file must exist next to `docker-compose.yml`, otherwise
+`docker compose up` fails. Compose reads it via `env_file`, so any `OAUTH_CLIENT_*` key
+is passed through, so keep only application variables in that file. The
+container listens on 10000; the host port is `${PORT:-10000}`, bound on
+`BIND_ADDR` if set.
 
 The container is hardened: it runs as the unprivileged `node` user (uid 1000),
 with a read-only root filesystem, all Linux capabilities dropped and
 `no-new-privileges` set. The only thing the app writes is the token store (see
 [Tokens and persistence](#tokens-and-persistence)), on the named volume
-`onyx-mcp-data` mounted at `/data`; no tmpfs is needed. Compose also defines a health check that runs `node` to request
-`http://127.0.0.1:10000/` and fails on a non-200 response.
+`onyx-mcp-data` mounted at `/data`; no tmpfs is needed. Compose also defines a
+health check that runs `node` to request `http://127.0.0.1:10000/` and fails on
+a non-200 response.
 
 ## TLS
 
@@ -159,8 +164,8 @@ Access and refresh tokens are stored as SHA-256 hashes in a small JSON file
 never written to disk. Authorization codes stay in memory (5 minutes). If the
 file cannot be read or written, the server logs a warning and keeps tokens in
 memory only, so a restart then requires re-authorizing. A failed write is
-retried on the next change and warned about once until one succeeds. A file that cannot be
-parsed is left untouched.
+retried on the next change and warned about once until one succeeds. A file
+that cannot be parsed is left untouched.
 
 To sign every client out, stop the stack and delete the volume
 (`docker compose down -v`) or just `tokens.json`. Do not use `down -v` for
@@ -230,8 +235,11 @@ quoted test glob is not expanded and the run fails.
 ## Endpoints
 
 - `GET /` health check
-- `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource`
-- `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` (authorization code and refresh grants; the authorization code grant requires PKCE)
+- `GET /.well-known/oauth-authorization-server`,
+  `GET /.well-known/oauth-protected-resource`
+- `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token`
+  (authorization code and refresh grants; the authorization code grant requires
+  PKCE)
 - `POST /` and `POST /sse` (streamable HTTP transport)
 
 The streamable HTTP transport is stateless. Each request is authenticated and
