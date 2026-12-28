@@ -193,7 +193,7 @@ the match count before truncation, so `total > returned` means the search
 should be narrowed. Rows carry only `id`, `name`, `category`, `mechanic`,
 `library_id`, `muscle_group`, `equipment`, `aliases` and `user_id`, omitting
 empty values. Custom exercises merged into the library (`library_id` set) are
-hidden, and only one row per `library_id` is listed (the `ex_*` id wins).
+hidden, and only one row per `library_id` is listed.
 
 `log_lift` resolves a merged custom exercise id to the library exercise id
 before inserting, and says so in its success message. It looks the id up in
