@@ -206,9 +206,22 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: JSON.stringify(combinedHistory) }] };
         }
         case "log_lift": {
-          const { error } = await supabase.from('workout_logs').insert([{ user_id: userId, date: args.date, exercise_id: String(args.exerciseId), sets: args.sets }]);
+          // A merged custom exercise id is remapped to its library id; any lookup
+          // problem falls back to the id as given.
+          let exerciseId = String(args.exerciseId);
+          let remapped = false;
+          if (!isLibraryId(exerciseId)) {
+            try {
+              const { data: custom } = await supabase.from('custom_exercises').select('*').eq('id', exerciseId).eq('user_id', userId).maybeSingle();
+              if (custom && custom.library_id) {
+                const { data: globals } = await supabase.from('global_exercises').select('id, library_id').eq('library_id', custom.library_id);
+                ({ id: exerciseId, remapped } = resolveExerciseId(exerciseId, custom, globals || []));
+              }
+            } catch { /* keep the id as given */ }
+          }
+          const { error } = await supabase.from('workout_logs').insert([{ user_id: userId, date: args.date, exercise_id: exerciseId, sets: args.sets }]);
           if (error) throw error;
-          return { content: [{ type: "text", text: "Lift logged successfully." }] };
+          return { content: [{ type: "text", text: remapped ? `Lift logged successfully (merged exercise resolved to library id ${exerciseId}).` : "Lift logged successfully." }] };
         }
         case "get_routines": {
           const { data } = await supabase.from('routines').select('*').eq('user_id', userId);
