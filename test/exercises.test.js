@@ -163,3 +163,16 @@ test("log id: a failed lookup is passed to the caller", async () => {
     await assert.rejects(resolveLogExerciseId("8", lookups), /lookup failed/, name);
   }
 });
+
+test("log id: the stored form of a custom id is logged, not the typed one", async () => {
+  const lookups = (library_id) => ({
+    findGlobal: async () => null,
+    findCustom: async () => ({ id: 7, library_id }),
+    findByLibraryId: async () => [],
+  });
+  for (const typed of ["007", " 7"]) {
+    for (const libraryId of [null, "not-in-library"]) {
+      assert.deepEqual(await resolveLogExerciseId(typed, lookups(libraryId)), { id: "7", remapped: false }, typed);
+    }
+  }
+});
