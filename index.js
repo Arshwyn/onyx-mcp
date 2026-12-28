@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from "express";
+import crypto from "crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createClient } from '@supabase/supabase-js';
