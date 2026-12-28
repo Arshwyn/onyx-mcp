@@ -552,3 +552,22 @@ test("an id that does not fit the column type is unknown and not retried", { tim
   assert.match(result.content[0].text, /^Unknown exercise id/);
   assert.equal(fake.requests.filter((r) => r.table === "custom_exercises").length, 1);
 });
+
+test("save_routine reports an id that matches none of the user's routines", { timeout: 20000 }, async (t) => {
+  const own = [{ id: 1, user_id: "test-user" }, { id: 2, user_id: "someone-else" }];
+  const fake = await startFakeSupabase(t, ({ method, query }) => {
+    if (method !== "PATCH") return undefined;
+    const body = own.filter((r) => `eq.${r.id}` === query.get("id") && `eq.${r.user_id}` === query.get("user_id"));
+    return { status: 200, body };
+  });
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+  const save = (id) => callTool(url, token, "save_routine", { id, name: "Legs" });
+
+  assert.notEqual((await save(1)).isError, true);
+  for (const id of [2, 3]) {
+    const result = await save(id);
+    assert.equal(result.isError, true, String(id));
+    assert.match(result.content[0].text, /^No routine with that id/);
+  }
+});

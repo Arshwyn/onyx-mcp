@@ -190,6 +190,11 @@ To sign every client out, stop the stack and delete the volume
 routine redeploys. The file lives on a volume rather than in Supabase to avoid
 a new table and extra database privileges for a small, single-instance service.
 
+## Routines
+
+`save_routine` with an `id` that is not one of the signed-in user's routines
+returns an error and writes nothing.
+
 ## Daily overrides
 
 A date can have one override per user: either a routine or a rest day. All

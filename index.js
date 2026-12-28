@@ -246,6 +246,8 @@ function createOnyxServer(userId) {
           if (args.id) result = await supabase.from('routines').update(payload).eq('id', args.id).eq('user_id', userId).select();
           else result = await supabase.from('routines').insert([payload]).select();
           if (result.error) throw result.error;
+          // An update that matches no row of this user writes nothing.
+          if (args.id && !result.data?.length) return { content: [{ type: "text", text: "No routine with that id. Use get_routines to find a valid id." }], isError: true };
           return { content: [{ type: "text", text: `Routine '${args.name}' saved successfully.` }] };
         }
         case "log_cardio": {
