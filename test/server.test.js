@@ -274,3 +274,37 @@ test("every tool stays scoped to the signed-in user", { timeout: 20000 }, async 
     }
   }
 });
+
+test("a token request without a readable body is refused, not failed", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const bare = await fetch(`${url}/oauth/token`, { method: "POST" });
+  assert.equal(bare.status, 400);
+  const text = await fetch(`${url}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: "grant_type=refresh_token",
+  });
+  assert.equal(text.status, 400);
+});
+
+test("an MCP POST without a usable body gets a client error", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const token = await getAccessToken(url);
+  for (const type of ["application/json", "text/plain"]) {
+    const res = await fetch(`${url}/`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json, text/event-stream", "Content-Type": type },
+    });
+    assert.ok(res.status >= 400 && res.status < 500, `${type}: ${res.status}`);
+  }
+});
+
+test("a port that cannot be bound stops startup", { timeout: 20000 }, async (t) => {
+  const blocker = net.createServer();
+  await new Promise((resolve) => blocker.listen(0, resolve));
+  t.after(() => new Promise((resolve) => blocker.close(resolve)));
+  await assert.rejects(
+    startServer(t, { PORT: String(blocker.address().port) }),
+    /server exited early: [\s\S]*Failed to listen/,
+  );
+});

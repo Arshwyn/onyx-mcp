@@ -427,10 +427,12 @@ app.get("/oauth/authorize", (req, res) => {
 });
 
 app.post("/oauth/token", express.urlencoded({ extended: false }), express.json(), (req, res) => {
-  const { grant_type, code, redirect_uri, code_verifier, refresh_token } = req.body;
+  // req.body is undefined when no parser matched the request.
+  const body = req.body ?? {};
+  const { grant_type, code, redirect_uri, code_verifier, refresh_token } = body;
   const basicAuth = getBasicAuthCredentials(req);
-  const client_id = basicAuth ? basicAuth.clientId : req.body.client_id;
-  const client_secret = basicAuth ? basicAuth.clientSecret : req.body.client_secret;
+  const client_id = basicAuth ? basicAuth.clientId : body.client_id;
+  const client_secret = basicAuth ? basicAuth.clientSecret : body.client_secret;
 
   if (grant_type === "refresh_token") {
     const result = handleRefreshGrant({
@@ -465,4 +467,10 @@ app.post("/oauth/token", express.urlencoded({ extended: false }), express.json()
 mountMcpRoutes(app, { authenticate: createAuthenticator(TOKENS, CLIENTS), createServer: createOnyxServer, allowedHosts });
 
 const PORT = process.env.PORT || 10000;
-app.listen(PORT, () => console.log(`Onyx MCP running on port ${PORT}`));
+app.listen(PORT, (err) => {
+  if (err) {
+    console.error(`Failed to listen on port ${PORT} (${err.code || "error"})`);
+    process.exit(1);
+  }
+  console.log(`Onyx MCP running on port ${PORT}`);
+});
