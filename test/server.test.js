@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { challengeFromVerifier } from "../pkce.js";
+import { SETTINGS_COLUMNS } from "../user-settings.js";
 
 const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "index.js");
 const REDIRECT_URI = "https://example.com/callback";
@@ -217,4 +218,59 @@ test("a settings update writes only known columns for the signed-in user", { tim
     assert.equal(rejected.isError, true, JSON.stringify(args));
   }
   assert.equal(fake.requests.length, 1);
+});
+
+test("every tool stays scoped to the signed-in user", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t);
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+
+  const date = "2026-01-02";
+  const calls = {
+    get_exercises: {},
+    get_workout_history: { startDate: date, endDate: date },
+    log_lift: { date, exerciseId: "1", sets: [] },
+    get_routines: {},
+    save_routine: [{ name: "new" }, { id: 1, name: "existing" }],
+    log_cardio: { date, type: "Run", duration: 1 },
+    get_body_metrics: {},
+    log_body_weight: { date, weight: 1 },
+    add_custom_exercise: { name: "x" },
+    delete_custom_exercise: { id: 1 },
+    update_log: { id: 1, date, sets: [] },
+    delete_log: { id: 1 },
+    update_cardio_log: { id: 1, date, type: "Run", duration: 1 },
+    delete_cardio_log: { id: 1 },
+    delete_routine: { id: 1 },
+    log_measurement: { date, bodyPart: "Waist", measurement: 1 },
+    delete_measurement: { id: 1 },
+    delete_body_weight: { id: 1 },
+    get_daily_override: { date },
+    set_daily_override: { date, isRest: true },
+    remove_daily_override: { date },
+    get_user_settings: {},
+    update_user_settings: { settings: { weight_unit: "kg", user_id: "someone-else" } },
+  };
+  const list = await (await mcpRequest(url, token, "tools/list")).text();
+  const { tools } = JSON.parse(list.match(/\{.*\}/)[0]).result;
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), Object.keys(calls).sort());
+  const settingsSchema = tools.find((tool) => tool.name === "update_user_settings").inputSchema;
+  assert.deepEqual(Object.keys(settingsSchema.properties.settings.properties), SETTINGS_COLUMNS);
+
+  for (const [name, variants] of Object.entries(calls)) {
+    for (const args of [variants].flat()) {
+      const before = fake.requests.length;
+      await callTool(url, token, name, { ...args, user_id: "someone-else", userId: "someone-else" });
+      const made = fake.requests.slice(before);
+      assert.ok(made.length > 0, `${name} made no query`);
+      // The exercise library is shared by all users.
+      for (const { method, table, query, body } of made.filter((r) => r.table !== "global_exercises")) {
+        const label = `${name}: ${method} ${table}`;
+        if (method !== "POST") assert.deepEqual(query.getAll("user_id"), ["eq.test-user"], label);
+        if (body) for (const row of [body].flat()) {
+          if (method === "POST" || "user_id" in row) assert.equal(row.user_id, "test-user", label);
+        }
+      }
+    }
+  }
 });
