@@ -215,18 +215,21 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: JSON.stringify(combinedHistory) }] };
         }
         case "log_lift": {
-          // A merged custom exercise id is remapped to its library id; any lookup
-          // problem falls back to the id as given.
+          // Only library ids and the user's own custom ids are logged; a merged
+          // custom id is remapped to its library id.
           const rows = async (query) => {
             const { data, error } = await query;
+            // An id that does not fit the column type matches nothing.
+            if (error && (error.code === '22P02' || error.code === '22003')) return null;
             if (error) throw error;
             return data;
           };
-          const { id: exerciseId, remapped } = await resolveLogExerciseId(args.exerciseId, {
+          const { id: exerciseId, remapped, unknown } = await resolveLogExerciseId(args.exerciseId, {
             findGlobal: (id) => rows(supabase.from('global_exercises').select('id').eq('id', id).maybeSingle()),
             findCustom: (id) => rows(supabase.from('custom_exercises').select('*').eq('id', id).eq('user_id', userId).maybeSingle()),
             findByLibraryId: (libraryId) => rows(supabase.from('global_exercises').select('id, library_id').eq('library_id', libraryId)),
           });
+          if (unknown) return { content: [{ type: "text", text: "Unknown exercise id. Use get_exercises to find a valid id." }], isError: true };
           const { error } = await supabase.from('workout_logs').insert([{ user_id: userId, date: args.date, exercise_id: exerciseId, sets: args.sets }]);
           if (error) throw error;
           return { content: [{ type: "text", text: remapped ? `Lift logged successfully (merged exercise resolved to library id ${exerciseId}).` : "Lift logged successfully." }] };
@@ -322,6 +325,11 @@ function createOnyxServer(userId) {
         case "set_daily_override": {
           const parsed = validateSetOverride(args);
           if (!parsed.ok) return { content: [{ type: "text", text: parsed.error }], isError: true };
+          if (parsed.routineId !== null) {
+            const { data: routine, error: lookupError } = await supabase.from('routines').select('id').eq('id', parsed.routineId).eq('user_id', userId).maybeSingle();
+            if (lookupError) throw lookupError;
+            if (!routine) return { content: [{ type: "text", text: "No routine with that id. Use get_routines to find a valid id." }], isError: true };
+          }
           const { error } = await supabase.from('daily_overrides').upsert(buildOverrideRow(userId, parsed), { onConflict: 'user_id,date' });
           if (error) throw error;
           return { content: [{ type: "text", text: setOverrideMessage(parsed) }] };

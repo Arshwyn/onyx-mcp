@@ -224,7 +224,12 @@ test("a settings update writes only known columns for the signed-in user", { tim
 });
 
 test("every tool stays scoped to the signed-in user", { timeout: 20000 }, async (t) => {
-  const fake = await startFakeSupabase(t);
+  // Rows for the ownership checks, so the writes behind them are exercised too.
+  const fake = await startFakeSupabase(t, ({ method, table }) => (
+    method === "GET" && (table === "global_exercises" || table === "routines")
+      ? { status: 200, body: [{ id: "1" }] }
+      : undefined
+  ));
   const url = await startServer(t, { SUPABASE_URL: fake.url });
   const token = await getAccessToken(url);
 
@@ -249,7 +254,7 @@ test("every tool stays scoped to the signed-in user", { timeout: 20000 }, async 
     delete_measurement: { id: 1 },
     delete_body_weight: { id: 1 },
     get_daily_override: { date },
-    set_daily_override: { date, isRest: true },
+    set_daily_override: [{ date, isRest: true }, { date, routineId: 1 }],
     remove_daily_override: { date },
     get_user_settings: {},
     update_user_settings: { settings: { weight_unit: "kg", user_id: "someone-else" } },
@@ -358,4 +363,76 @@ test("database errors are reported generically by read and write tools", { timeo
   const unknown = await callTool(url, token, "no_such_tool", {});
   assert.equal(unknown.isError, true);
   assert.equal(unknown.content[0].text, "Tool not found: no_such_tool");
+});
+
+// Fake rows that honour the eq. filters of a request.
+function fakeTables(tables) {
+  return ({ method, table, query }) => {
+    if (method !== "GET") return undefined;
+    const matches = (row) => [...query].every(([key, value]) => (
+      !value.startsWith("eq.") || String(row[key]) === value.slice(3)
+    ));
+    return { status: 200, body: (tables[table] ?? []).filter(matches) };
+  };
+}
+
+test("log_lift inserts library, owned and merged ids and refuses any other", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t, fakeTables({
+    global_exercises: [{ id: "lib_squat", library_id: "squat" }],
+    custom_exercises: [
+      { id: 7, user_id: "test-user", library_id: null },
+      { id: 8, user_id: "test-user", library_id: "squat" },
+      { id: 9, user_id: "someone-else", library_id: null },
+    ],
+  }));
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+  const inserts = () => fake.requests.filter((r) => r.method === "POST");
+  const log = (exerciseId) => callTool(url, token, "log_lift", { date: "2026-01-02", exerciseId, sets: [] });
+
+  for (const [given, stored] of [["lib_squat", "lib_squat"], ["7", "7"], ["8", "lib_squat"]]) {
+    const result = await log(given);
+    assert.notEqual(result.isError, true, given);
+    assert.equal([inserts().at(-1).body].flat()[0].exercise_id, stored, given);
+  }
+  for (const given of ["9", "lib_missing"]) {
+    const result = await log(given);
+    assert.equal(result.isError, true, given);
+    assert.match(result.content[0].text, /^Unknown exercise id/);
+  }
+  assert.equal(inserts().length, 3);
+});
+
+test("set_daily_override accepts only the user's own routine", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t, fakeTables({
+    routines: [{ id: 1, user_id: "test-user" }, { id: 2, user_id: "someone-else" }],
+  }));
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+  const set = (args) => callTool(url, token, "set_daily_override", { date: "2026-01-02", ...args });
+
+  assert.notEqual((await set({ routineId: 1 })).isError, true);
+  for (const routineId of [2, 3]) {
+    const result = await set({ routineId });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /^No routine with that id/);
+  }
+  assert.notEqual((await set({ isRest: true })).isError, true);
+  assert.equal(fake.requests.filter((r) => r.method === "POST").length, 2);
+});
+
+test("a failed ownership lookup writes nothing", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t, ({ method }) => (
+    method === "GET" ? { status: 400, body: { code: "XX000", message: "internal detail" } } : undefined
+  ));
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+  for (const [name, args] of [
+    ["log_lift", { date: "2026-01-02", exerciseId: "7", sets: [] }],
+    ["set_daily_override", { date: "2026-01-02", routineId: 1 }],
+  ]) {
+    const result = await callTool(url, token, name, args);
+    assert.equal(result.content[0].text, `The ${name} request failed. Try again later.`);
+  }
+  assert.equal(fake.requests.filter((r) => r.method === "POST").length, 0);
 });

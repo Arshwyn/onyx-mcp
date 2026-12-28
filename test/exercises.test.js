@@ -144,17 +144,22 @@ test("log id: library ids are kept", async () => {
   assert.deepEqual(await resolveLogExerciseId("ex_1", lookups), { id: "ex_1", remapped: false });
 });
 
-test("log id: unknown and unmerged ids are kept", async () => {
+test("log id: unmerged custom ids are kept", async () => {
   const lookups = fakeLookups([{ id: "8", library_id: null }]);
-  for (const id of ["8", "ex_404", "lib_404", "9"]) {
-    assert.deepEqual(await resolveLogExerciseId(id, lookups), { id, remapped: false });
+  assert.deepEqual(await resolveLogExerciseId("8", lookups), { id: "8", remapped: false });
+});
+
+test("log id: ids that are neither in the library nor the user's own are flagged", async () => {
+  const lookups = fakeLookups([{ id: "8", library_id: null }]);
+  for (const id of ["ex_404", "lib_404", "9", undefined]) {
+    assert.deepEqual(await resolveLogExerciseId(id, lookups), { id: String(id), remapped: false, unknown: true });
   }
 });
 
-test("log id: a failed lookup keeps the id", async () => {
+test("log id: a failed lookup is passed to the caller", async () => {
   const fail = async () => { throw new Error("lookup failed"); };
   for (const name of ["findGlobal", "findCustom", "findByLibraryId"]) {
     const lookups = fakeLookups([{ id: "8", library_id: "only-lib" }], { [name]: fail });
-    assert.deepEqual(await resolveLogExerciseId("8", lookups), { id: "8", remapped: false }, name);
+    await assert.rejects(resolveLogExerciseId("8", lookups), /lookup failed/, name);
   }
 });
