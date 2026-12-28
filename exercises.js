@@ -107,6 +107,8 @@ export async function resolveLogExerciseId(exerciseId, { findGlobal, findCustom,
   if (await findGlobal(id)) return unchanged;
   const custom = await findCustom(id);
   if (!custom) return { ...unchanged, unknown: true };
-  if (isEmpty(custom.library_id)) return unchanged;
-  return resolveExerciseId(id, custom, await findByLibraryId(custom.library_id));
+  // The row's own id is logged, not the spelling that matched it ("007").
+  const ownId = String(custom.id);
+  if (isEmpty(custom.library_id)) return { id: ownId, remapped: false };
+  return resolveExerciseId(ownId, custom, await findByLibraryId(custom.library_id));
 }
