@@ -10,7 +10,7 @@ import { buildSettingsRow } from "./user-settings.js";
 import { secretsMatch, logValue, parseProxyHops, parseAllowedHosts } from "./security.js";
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
-import { validateChallengeRequest, redeemAuthCode } from "./pkce.js";
+import { validateChallengeRequest, redeemAuthCode, storeAuthCode } from "./pkce.js";
 import { baselineHeaders, noStore, parseAllowedOrigins, corsAllowlist } from "./http-headers.js";
 import { createAuthenticator, getBaseUrl, mountMcpRoutes } from "./mcp-http.js";
 
@@ -413,7 +413,7 @@ app.get("/oauth/authorize", (req, res) => {
   }
 
   const code = crypto.randomBytes(32).toString("hex");
-  AUTH_CODES.set(code, {
+  storeAuthCode(AUTH_CODES, code, {
     clientId: client_id,
     redirectUri: redirect_uri,
     codeChallenge: code_challenge,
