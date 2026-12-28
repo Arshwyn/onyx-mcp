@@ -15,3 +15,12 @@ export function logValue(value) {
   const json = JSON.stringify(value);
   return json === undefined ? "undefined" : json;
 }
+
+// Number of reverse proxies in front of the server whose X-Forwarded-* headers
+// are trusted. Unset or blank means one.
+export function parseProxyHops(raw) {
+  const value = String(raw ?? "").trim();
+  if (value === "") return 1;
+  if (!/^\d{1,2}$/.test(value)) throw new Error("TRUST_PROXY_HOPS must be an integer from 0 to 99");
+  return Number(value);
+}
