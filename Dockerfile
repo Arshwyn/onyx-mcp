@@ -1,11 +1,11 @@
-FROM node:24.22.2-trixie-slim AS deps
+FROM node:24.24.0-trixie-slim AS deps
 
 WORKDIR /app
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-FROM node:24.22.2-trixie-slim
+FROM node:24.24.0-trixie-slim
 
 WORKDIR /app
 
