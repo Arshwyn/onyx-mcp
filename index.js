@@ -418,7 +418,7 @@ app.get("/oauth/authorize", (req, res) => {
 
   const redirectUrl = new URL(redirect_uri);
   redirectUrl.searchParams.set("code", code);
-  if (state) redirectUrl.searchParams.set("state", state);
+  if (typeof state === "string" && state) redirectUrl.searchParams.set("state", state);
   res.redirect(redirectUrl.toString());
 });
 

@@ -149,3 +149,20 @@ test("MCP_ALLOWED_HOSTS applies to index.js and an invalid entry stops startup",
     /Invalid configuration: MCP_ALLOWED_HOSTS/,
   );
 });
+
+test("authorize only echoes a string state", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const query = new URLSearchParams({
+    client_id: "test-client",
+    redirect_uri: REDIRECT_URI,
+    code_challenge: challengeFromVerifier("a".repeat(43)),
+    code_challenge_method: "S256",
+  });
+  for (const state of ["state=a&state=b", "state[key]=a", "state[toString]=a"]) {
+    const res = await fetch(`${url}/oauth/authorize?${query}&${state}`, { redirect: "manual" });
+    assert.equal(res.status, 302, state);
+    const location = new URL(res.headers.get("location"));
+    assert.ok(location.searchParams.get("code"));
+    assert.equal(location.searchParams.get("state"), null, state);
+  }
+});
