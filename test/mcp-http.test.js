@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
+import http from "node:http";
 import os from "os";
 import path from "path";
 import express from "express";
@@ -25,7 +26,7 @@ function fakeServer(userId) {
   return server;
 }
 
-async function start(t, tokens = createTokenStore(), clients = CLIENTS) {
+async function start(t, tokens = createTokenStore(), clients = CLIENTS, allowedHosts = []) {
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "warn", () => {});
   const built = [];
@@ -33,6 +34,7 @@ async function start(t, tokens = createTokenStore(), clients = CLIENTS) {
   const app = express();
   mountMcpRoutes(app, {
     authenticate: createAuthenticator(tokens, clients),
+    allowedHosts,
     createServer: (userId) => {
       built.push(userId);
       const server = fakeServer(userId);
@@ -199,4 +201,45 @@ test("the legacy SSE transport is gone", async (t) => {
   const post = await send(app, "POST", "/messages/any-id", { token, body: rpc("tools/list") });
   assert.equal(post.status, 404);
   assert.deepEqual(app.built, []);
+});
+
+// fetch does not allow overriding Host, so these use node:http.
+function postWithHost(app, route, host, token) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(app.url + route, {
+      method: "POST",
+      headers: {
+        Host: host,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+    }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on("error", reject);
+    req.end(JSON.stringify(rpc("tools/list")));
+  });
+}
+
+test("an allowlist limits the Host header on the MCP endpoint, ignoring the port", async (t) => {
+  const app = await start(t, createTokenStore(), CLIENTS, ["mcp.example.com", "other.example.com"]);
+  const { accessToken: token } = app.tokens.issue("c1");
+  for (const route of PATHS) {
+    for (const host of ["mcp.example.com", "MCP.example.com:443", "other.example.com"]) {
+      assert.equal(await postWithHost(app, route, host, token), 200, `${route} ${host}`);
+    }
+    for (const host of ["evil.example.com", "127.0.0.1", "mcp.example.com.evil.example.com"]) {
+      assert.equal(await postWithHost(app, route, host, token), 403, `${route} ${host}`);
+    }
+  }
+  assert.equal(app.built.length, 6);
+  assert.equal((await fetch(`${app.url}/`)).status, 200);
+});
+
+test("without an allowlist any Host is accepted", async (t) => {
+  const app = await start(t);
+  const { accessToken: token } = app.tokens.issue("c1");
+  assert.equal(await postWithHost(app, "/", "anything.example.com", token), 200);
 });

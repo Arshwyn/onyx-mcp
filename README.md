@@ -34,6 +34,7 @@ Set these in `.env` (see `.env.example`).
 | `OAUTH_CLIENT_<N>_USER_ID` | per client | Supabase user UUID this client acts as. |
 | `OAUTH_CLIENT_<N>_REDIRECT_URI` | per client | Exact callback URL of the connector. |
 | `TRUST_PROXY_HOPS` | no | Number of reverse proxies or tunnels in front of the server whose `X-Forwarded-*` headers are trusted, default `1`. `0` trusts none, so discovery URLs use `http://`. An invalid value stops startup. |
+| `MCP_ALLOWED_HOSTS` | no | Comma-separated hostnames accepted in the `Host` header of the MCP endpoint (`POST /`, `POST /sse`), e.g. `mcp.example.com`. List every hostname clients connect through, as the server receives it (a proxy or tunnel may rewrite `Host`); ports are ignored. Hostnames only, no scheme, port, path or wildcard; an invalid entry stops startup. Default empty: any `Host` is accepted. |
 | `CORS_ALLOWED_ORIGINS` | no | Comma-separated exact origins allowed to make cross-origin browser requests, e.g. `https://app.example.com`. Default empty: no CORS headers at all. Origins only (`https://host[:port]`, or `http://localhost[:port]`); no paths, trailing slashes or wildcards. An invalid entry stops startup. |
 | `PORT` | no | Listen port when run with `npm start`, default `10000`. With Docker Compose it only sets the host port; the container always listens on 10000. |
 | `BIND_ADDR` | no | Docker Compose only (`npm start` and bare `node` ignore it): host interface the published port binds to. Unset or empty means all interfaces, the same as before. Set a LAN address for LAN-only access, or `127.0.0.1` when a reverse proxy or tunnel runs on the same host. A loopback bind breaks a tunnel or proxy that reaches the container through the host's LAN address. Bracket IPv6 literals, e.g. `[::1]`. |
@@ -257,7 +258,7 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   dashboard, update `SUPABASE_SERVICE_ROLE_KEY` in `.env`, and restart the
   server (`docker compose up -d`). Revoke the old key afterwards.
 - Client-supplied values written to logs (client ID, redirect URI, grant
-  type) are JSON-quoted so they cannot inject extra log lines.
+  type, rejected host) are JSON-quoted so they cannot inject extra log lines.
 - Request logging records method and path only; headers, bodies and secrets
   are never logged.
 - Every response carries `X-Content-Type-Options: nosniff`,
@@ -265,6 +266,9 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
   `/oauth/*` responses also send `Cache-Control: no-store`. The
   `X-Powered-By` header is removed.
+- Set `MCP_ALLOWED_HOSTS` to the public hostnames for DNS rebinding
+  protection; other `Host` values get 403 from the MCP endpoint. The health
+  check and OAuth routes are not restricted.
 - CORS is off by default. When `CORS_ALLOWED_ORIGINS` is set, only those exact
   origins get `Access-Control-Allow-Origin` (never `*`, never credentials, no
   reflection of other origins) and responses send `Vary: Origin`.

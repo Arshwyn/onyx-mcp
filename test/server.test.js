@@ -139,3 +139,13 @@ test("discovery follows X-Forwarded-Proto by default and not with zero proxy hop
 test("an invalid TRUST_PROXY_HOPS stops startup", { timeout: 20000 }, async (t) => {
   await assert.rejects(startServer(t, { TRUST_PROXY_HOPS: "true" }), /Invalid configuration: TRUST_PROXY_HOPS/);
 });
+
+test("MCP_ALLOWED_HOSTS applies to index.js and an invalid entry stops startup", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t, { MCP_ALLOWED_HOSTS: "mcp.example.com" });
+  const res = await mcpRequest(url, await getAccessToken(url), "tools/list");
+  assert.equal(res.status, 403);
+  await assert.rejects(
+    startServer(t, { MCP_ALLOWED_HOSTS: "https://mcp.example.com" }),
+    /Invalid configuration: MCP_ALLOWED_HOSTS/,
+  );
+});

@@ -6,7 +6,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { createClient } from '@supabase/supabase-js';
 import { isValidDate, INVALID_DATE_MESSAGE, validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
 import { listExercises, resolveLogExerciseId } from "./exercises.js";
-import { secretsMatch, logValue, parseProxyHops } from "./security.js";
+import { secretsMatch, logValue, parseProxyHops, parseAllowedHosts } from "./security.js";
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
 import { validateChallengeRequest, redeemAuthCode } from "./pkce.js";
@@ -51,6 +51,15 @@ try {
   process.exit(1);
 }
 app.use(corsAllowlist(corsOrigins));
+
+// Host header allowlist for the MCP endpoint; off unless MCP_ALLOWED_HOSTS is set.
+let allowedHosts;
+try {
+  allowedHosts = parseAllowedHosts(process.env.MCP_ALLOWED_HOSTS);
+} catch {
+  console.error("Invalid configuration: MCP_ALLOWED_HOSTS");
+  process.exit(1);
+}
 
 // SUPABASE_URL is preferred; VITE_SUPABASE_URL is accepted as a fallback.
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -449,7 +458,7 @@ app.post("/oauth/token", express.urlencoded({ extended: false }), express.json()
   res.json(tokenResponse(TOKENS.issue(client_id)));
 });
 
-mountMcpRoutes(app, { authenticate: createAuthenticator(TOKENS, CLIENTS), createServer: createOnyxServer });
+mountMcpRoutes(app, { authenticate: createAuthenticator(TOKENS, CLIENTS), createServer: createOnyxServer, allowedHosts });
 
 const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => console.log(`Onyx MCP running on port ${PORT}`));

@@ -2,6 +2,8 @@
 // be tested over real HTTP without starting the server.
 import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
+import { logValue } from "./security.js";
 
 export function getBaseUrl(req) {
   return `${req.protocol}://${req.get("host")}`;
@@ -31,7 +33,20 @@ function wantsEventStream(req) {
   return (req.headers.accept || "").toLowerCase().includes("text/event-stream");
 }
 
-export function mountMcpRoutes(app, { authenticate, createServer }) {
+// DNS rebinding protection: with a non-empty list, only those hostnames (any
+// port) are accepted. With an empty list every request passes.
+function restrictHosts(allowedHosts) {
+  if (allowedHosts.length === 0) return (req, res, next) => next();
+  const validate = hostHeaderValidation(allowedHosts);
+  return (req, res, next) => {
+    let allowed = false;
+    validate(req, res, () => { allowed = true; });
+    if (allowed) return next();
+    console.warn(`${req.method} ${req.path} rejected: host ${logValue(req.headers.host)} is not in MCP_ALLOWED_HOSTS`);
+  };
+}
+
+export function mountMcpRoutes(app, { authenticate, createServer, allowedHosts = [] }) {
   // The server offers no standalone stream and has no session to terminate,
   // which the streamable HTTP spec answers with 405.
   function refuseMethod(req, res) {
@@ -51,7 +66,7 @@ export function mountMcpRoutes(app, { authenticate, createServer }) {
   // and / because clients use either. It is stateless: every request gets its
   // own server and transport bound to the authenticated user, and any
   // Mcp-Session-Id sent by a client is ignored, so a restart loses nothing.
-  app.post(["/sse", "/"], express.json(), async (req, res) => {
+  app.post(["/sse", "/"], restrictHosts(allowedHosts), express.json(), async (req, res) => {
     const userId = authenticate(req, res);
     if (!userId) return;
 
