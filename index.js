@@ -6,6 +6,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { createClient } from '@supabase/supabase-js';
 import { isValidDate, INVALID_DATE_MESSAGE, validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
 import { listExercises, resolveLogExerciseId } from "./exercises.js";
+import { buildSettingsRow } from "./user-settings.js";
 import { secretsMatch, logValue, parseProxyHops, parseAllowedHosts } from "./security.js";
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
@@ -339,9 +340,12 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: JSON.stringify(data || {}) }] };
         }
         case "update_user_settings": {
-          const { error } = await supabase.from('user_settings').upsert({ user_id: userId, ...args.settings });
+          const parsed = buildSettingsRow(userId, args.settings);
+          if (!parsed.ok) return { content: [{ type: "text", text: parsed.error }], isError: true };
+          const { error } = await supabase.from('user_settings').upsert(parsed.row);
           if (error) throw error;
-          return { content: [{ type: "text", text: "User settings updated successfully." }] };
+          const note = parsed.ignored.length ? ` Ignored unrecognised fields: ${parsed.ignored.join(", ")}.` : "";
+          return { content: [{ type: "text", text: `User settings updated successfully.${note}` }] };
         }
         default:
           throw new Error(`Tool not found: ${name}`);

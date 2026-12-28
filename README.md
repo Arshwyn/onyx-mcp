@@ -191,6 +191,13 @@ three override tools reject a `date` that is not a valid `YYYY-MM-DD`.
 - `remove_daily_override` deletes the row, clearing either a routine override
   or a rest day.
 
+## User settings
+
+`update_user_settings` changes only the settings fields listed in its input
+schema, on the row of the signed-in user. Other keys, including `user_id`, are
+not written and are named in the reply. A call with no recognised field
+returns an error.
+
 ## Exercises
 
 `get_exercises` searches the shared exercise library plus the user's custom
