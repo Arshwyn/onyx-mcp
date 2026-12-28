@@ -505,3 +505,50 @@ test("the token endpoint refuses a bad verifier, client or grant", { timeout: 20
     assert.deepEqual(await res.json(), { error });
   }
 });
+
+// Fails the first read of each table once, then answers from `tables`.
+function failOnce(tables) {
+  const seen = new Set();
+  const answer = fakeTables(tables);
+  return (request) => {
+    if (request.method === "GET" && !seen.has(request.table)) {
+      seen.add(request.table);
+      return { status: 401, body: { code: "PGRST301", message: "transient" } };
+    }
+    return answer(request);
+  };
+}
+
+test("a single failed lookup or read is retried", { timeout: 30000 }, async (t) => {
+  const date = "2026-01-02";
+  const fake = await startFakeSupabase(t, failOnce({
+    custom_exercises: [{ id: 8, user_id: "test-user", library_id: "squat" }],
+    global_exercises: [{ id: "lib_squat", library_id: "squat" }],
+    routines: [{ id: 1, user_id: "test-user" }],
+    daily_overrides: [{ user_id: "test-user", date, routine_id: 1, is_rest: false }],
+    user_settings: [{ user_id: "test-user", weight_unit: "kg" }],
+  }));
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+  for (const [name, args] of [
+    ["log_lift", { date, exerciseId: "8", sets: [] }],
+    ["set_daily_override", { date, routineId: 1 }],
+    ["get_daily_override", { date }],
+    ["get_user_settings", {}],
+  ]) {
+    const result = await callTool(url, token, name, args);
+    assert.notEqual(result.isError, true, `${name}: ${result.content[0].text}`);
+  }
+  const inserted = fake.requests.find((r) => r.method === "POST" && r.table === "workout_logs");
+  assert.equal([inserted.body].flat()[0].exercise_id, "lib_squat");
+});
+
+test("an id that does not fit the column type is unknown and not retried", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t, ({ table }) => (
+    table === "custom_exercises" ? { status: 400, body: { code: "22P02", message: "bad input" } } : undefined
+  ));
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const result = await callTool(url, await getAccessToken(url), "log_lift", { date: "2026-01-02", exerciseId: "abc", sets: [] });
+  assert.match(result.content[0].text, /^Unknown exercise id/);
+  assert.equal(fake.requests.filter((r) => r.table === "custom_exercises").length, 1);
+});

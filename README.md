@@ -260,7 +260,8 @@ and everything works without them.
 
 When a database query fails, the tool returns an error that names only the tool
 (read tools included, never an empty result). The detail is written to the
-server log.
+server log. Reads, including the ownership lookups before a write, are retried
+once first.
 
 ## Testing
 

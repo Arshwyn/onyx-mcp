@@ -81,13 +81,17 @@ function applyDateRange(query, args) {
 
 // Supabase occasionally 401s a single request out of an otherwise-healthy
 // batch (seen on body_weights while a sibling circumferences call in the
-// same Promise.all succeeded). Read tools retry once and then report the
-// error, so a failed query is never handed to the caller as an empty result.
-async function selectWithRetry(queryFactory, { retries = 1, delayMs = 300 } = {}) {
+// same Promise.all succeeded). Reads, including ownership lookups, retry once
+// and then report the error, so a failed query is never handed to the caller as
+// an empty result.
+// Error codes listed in noMatch are an answer (nothing matches), not a failure:
+// they give null without a retry.
+async function selectWithRetry(queryFactory, { retries = 1, delayMs = 300, noMatch = [] } = {}) {
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const { data, error } = await queryFactory();
     if (!error) return data;
+    if (noMatch.includes(error.code)) return null;
     lastError = error;
     if (attempt < retries) await new Promise(resolve => setTimeout(resolve, delayMs));
   }
@@ -217,17 +221,12 @@ function createOnyxServer(userId) {
         case "log_lift": {
           // Only library ids and the user's own custom ids are logged; a merged
           // custom id is remapped to its library id.
-          const rows = async (query) => {
-            const { data, error } = await query;
-            // An id that does not fit the column type matches nothing.
-            if (error && (error.code === '22P02' || error.code === '22003')) return null;
-            if (error) throw error;
-            return data;
-          };
+          // An id that does not fit the column type (22P02, 22003) matches nothing.
+          const rows = (queryFactory) => selectWithRetry(queryFactory, { noMatch: ['22P02', '22003'] });
           const { id: exerciseId, remapped, unknown } = await resolveLogExerciseId(args.exerciseId, {
-            findGlobal: (id) => rows(supabase.from('global_exercises').select('id').eq('id', id).maybeSingle()),
-            findCustom: (id) => rows(supabase.from('custom_exercises').select('*').eq('id', id).eq('user_id', userId).maybeSingle()),
-            findByLibraryId: (libraryId) => rows(supabase.from('global_exercises').select('id, library_id').eq('library_id', libraryId)),
+            findGlobal: (id) => rows(() => supabase.from('global_exercises').select('id').eq('id', id).maybeSingle()),
+            findCustom: (id) => rows(() => supabase.from('custom_exercises').select('*').eq('id', id).eq('user_id', userId).maybeSingle()),
+            findByLibraryId: (libraryId) => rows(() => supabase.from('global_exercises').select('id, library_id').eq('library_id', libraryId)),
           });
           if (unknown) return { content: [{ type: "text", text: "Unknown exercise id. Use get_exercises to find a valid id." }], isError: true };
           const { error } = await supabase.from('workout_logs').insert([{ user_id: userId, date: args.date, exercise_id: exerciseId, sets: args.sets }]);
@@ -318,16 +317,14 @@ function createOnyxServer(userId) {
         }
         case "get_daily_override": {
           if (!isValidDate(args.date)) return { content: [{ type: "text", text: INVALID_DATE_MESSAGE }], isError: true };
-          const { data, error } = await supabase.from('daily_overrides').select(OVERRIDE_SELECT).eq('user_id', userId).eq('date', args.date).maybeSingle();
-          if (error && error.code !== 'PGRST116') throw error;
+          const data = await selectWithRetry(() => supabase.from('daily_overrides').select(OVERRIDE_SELECT).eq('user_id', userId).eq('date', args.date).maybeSingle(), { noMatch: ['PGRST116'] });
           return { content: [{ type: "text", text: JSON.stringify(formatOverrideResponse(data)) }] };
         }
         case "set_daily_override": {
           const parsed = validateSetOverride(args);
           if (!parsed.ok) return { content: [{ type: "text", text: parsed.error }], isError: true };
           if (parsed.routineId !== null) {
-            const { data: routine, error: lookupError } = await supabase.from('routines').select('id').eq('id', parsed.routineId).eq('user_id', userId).maybeSingle();
-            if (lookupError) throw lookupError;
+            const routine = await selectWithRetry(() => supabase.from('routines').select('id').eq('id', parsed.routineId).eq('user_id', userId).maybeSingle());
             if (!routine) return { content: [{ type: "text", text: "No routine with that id. Use get_routines to find a valid id." }], isError: true };
           }
           const { error } = await supabase.from('daily_overrides').upsert(buildOverrideRow(userId, parsed), { onConflict: 'user_id,date' });
@@ -341,8 +338,7 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: `Removed custom override.` }] };
         }
         case "get_user_settings": {
-          const { data, error } = await supabase.from('user_settings').select('*').eq('user_id', userId).single();
-          if (error && error.code !== 'PGRST116') throw error;
+          const data = await selectWithRetry(() => supabase.from('user_settings').select('*').eq('user_id', userId).single(), { noMatch: ['PGRST116'] });
           return { content: [{ type: "text", text: JSON.stringify(data || {}) }] };
         }
         case "update_user_settings": {
