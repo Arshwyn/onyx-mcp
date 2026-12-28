@@ -27,6 +27,7 @@ export function createTokenStore({
   // hash -> { clientId, family, expiresAt, rotated }
   let refresh = new Map();
   let persist = Boolean(filePath);
+  let writeFailing = false;
 
   function prune() {
     const t = now();
@@ -46,8 +47,11 @@ export function createTokenStore({
     try {
       fs.writeFileSync(tmp, data, { mode: 0o600 });
       fs.renameSync(tmp, filePath);
+      writeFailing = false;
     } catch (err) {
-      warn(`Token store write failed (${err.code || "error"}); continuing in memory only`);
+      // Keep retrying on later saves, but warn only once until one succeeds.
+      if (!writeFailing) warn(`Token store write failed (${err.code || "error"}); continuing in memory only`);
+      writeFailing = true;
       try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
     }
   }
