@@ -316,3 +316,11 @@ test("a daily override replaces the row for the same user and date", { timeout: 
   const write = fake.requests.find((r) => r.method === "POST" && r.table === "daily_overrides");
   assert.equal(write.query.get("on_conflict"), "user_id,date");
 });
+
+test("an invalid CORS origin stops startup and names the rule, not the value", { timeout: 20000 }, async (t) => {
+  await assert.rejects(startServer(t, { CORS_ALLOWED_ORIGINS: "http://app.example.com" }), (err) => {
+    assert.match(err.message, /entry 1: must use https/);
+    assert.doesNotMatch(err.message, /app\.example\.com/);
+    return true;
+  });
+});

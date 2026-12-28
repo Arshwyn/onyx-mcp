@@ -95,8 +95,24 @@ test("parseAllowedOrigins rejects invalid entries without echoing the value", ()
   for (const raw of bad) {
     assert.throws(
       () => parseAllowedOrigins(raw),
-      (err) => err.message === "CORS_ALLOWED_ORIGINS contains an invalid origin",
+      (err) => err.message.startsWith("CORS_ALLOWED_ORIGINS contains an invalid origin (entry 1: ")
+        && !err.message.includes(raw.split(",")[0].trim().replace("*", "") || "*"),
       raw
+    );
+  }
+});
+
+test("parseAllowedOrigins names the failed rule and the entry position", () => {
+  const cases = [
+    ["private-value", "not a URL"],
+    ["https://*.example.com", "wildcards are not allowed"],
+    ["https://app.example.com/path", "not a bare origin (no path, trailing slash, userinfo, default port or uppercase)"],
+    ["http://app.example.com", "must use https, or http with the host localhost"],
+  ];
+  for (const [value, rule] of cases) {
+    assert.throws(
+      () => parseAllowedOrigins(`${ALLOWED}, ${value}`),
+      { message: `CORS_ALLOWED_ORIGINS contains an invalid origin (entry 2: ${rule})` },
     );
   }
 });
