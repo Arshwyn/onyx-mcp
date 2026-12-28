@@ -63,8 +63,15 @@ async function startServer(t, extraEnv = {}) {
   return `http://127.0.0.1:${port}`;
 }
 
-// Runs the full authorization-code flow and returns an access token.
-async function getAccessToken(url) {
+function postToken(url, fields) {
+  return fetch(`${url}/oauth/token`, {
+    method: "POST",
+    body: new URLSearchParams({ client_id: "test-client", client_secret: "placeholder", ...fields }),
+  });
+}
+
+// Authorizes and returns the fields of a code exchange that would succeed.
+async function authorizeCode(url) {
   const verifier = crypto.randomBytes(32).toString("hex");
   const query = new URLSearchParams({
     client_id: "test-client",
@@ -78,20 +85,23 @@ async function getAccessToken(url) {
   const location = new URL(authorize.headers.get("location"));
   assert.equal(location.searchParams.get("state"), "xyz");
 
-  const exchange = await fetch(`${url}/oauth/token`, {
-    method: "POST",
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id: "test-client",
-      client_secret: "placeholder",
-      code: location.searchParams.get("code"),
-      redirect_uri: REDIRECT_URI,
-      code_verifier: verifier,
-    }),
-  });
+  return {
+    grant_type: "authorization_code",
+    code: location.searchParams.get("code"),
+    redirect_uri: REDIRECT_URI,
+    code_verifier: verifier,
+  };
+}
+
+// Runs the full authorization-code flow and returns the token response.
+async function getTokens(url) {
+  const exchange = await postToken(url, await authorizeCode(url));
   assert.equal(exchange.status, 200);
-  const { access_token } = await exchange.json();
-  return access_token;
+  return exchange.json();
+}
+
+async function getAccessToken(url) {
+  return (await getTokens(url)).access_token;
 }
 
 function mcpRequest(url, token, method, params) {
@@ -435,4 +445,63 @@ test("a failed ownership lookup writes nothing", { timeout: 20000 }, async (t) =
     assert.equal(result.content[0].text, `The ${name} request failed. Try again later.`);
   }
   assert.equal(fake.requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("the code exchange returns a refresh token that works", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const { refresh_token } = await getTokens(url);
+  assert.ok(refresh_token);
+  const refreshed = await postToken(url, { grant_type: "refresh_token", refresh_token });
+  assert.equal(refreshed.status, 200);
+  assert.ok((await refreshed.json()).access_token);
+});
+
+test("a token of a client that is no longer configured is refused", { timeout: 20000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "onyxtok-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const shared = { TOKEN_STORE_PATH: path.join(dir, "tokens.json") };
+  const before = await startServer(t, shared);
+  const token = await getAccessToken(before);
+  assert.equal((await mcpRequest(before, token, "tools/list")).status, 200);
+
+  const after = await startServer(t, {
+    ...shared,
+    OAUTH_CLIENTS: "other",
+    OAUTH_CLIENT_OTHER_ID: "other-client",
+    OAUTH_CLIENT_OTHER_SECRET: "placeholder",
+    OAUTH_CLIENT_OTHER_USER_ID: "other-user",
+    OAUTH_CLIENT_OTHER_REDIRECT_URI: REDIRECT_URI,
+  });
+  assert.equal((await mcpRequest(after, token, "tools/list")).status, 401);
+});
+
+test("the metadata advertises only S256", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const res = await fetch(`${url}/.well-known/oauth-authorization-server`);
+  assert.deepEqual((await res.json()).code_challenge_methods_supported, ["S256"]);
+});
+
+test("authorize without PKCE redirects with an error and no code", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const query = new URLSearchParams({ client_id: "test-client", redirect_uri: REDIRECT_URI, state: "xyz" });
+  const res = await fetch(`${url}/oauth/authorize?${query}`, { redirect: "manual" });
+  assert.equal(res.status, 302);
+  const location = new URL(res.headers.get("location"));
+  assert.equal(location.searchParams.get("error"), "invalid_request");
+  assert.equal(location.searchParams.get("state"), "xyz");
+  assert.equal(location.searchParams.get("code"), null);
+});
+
+test("the token endpoint refuses a bad verifier, client or grant", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const cases = [
+    [{ code_verifier: "x".repeat(43) }, 400, "invalid_grant"],
+    [{ client_secret: "wrong" }, 401, "invalid_client"],
+    [{ grant_type: "password" }, 400, "unsupported_grant_type"],
+  ];
+  for (const [change, status, error] of cases) {
+    const res = await postToken(url, { ...(await authorizeCode(url)), ...change });
+    assert.equal(res.status, status, error);
+    assert.deepEqual(await res.json(), { error });
+  }
 });
