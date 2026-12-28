@@ -6,6 +6,7 @@ import {
   noStore,
   parseAllowedOrigins,
   corsAllowlist,
+  errorHandler,
   CORS_ALLOW_METHODS,
   CORS_ALLOW_HEADERS,
   CORS_EXPOSE_HEADERS,
@@ -197,4 +198,22 @@ test("requests without Origin behave as before", async () => {
     assert.equal(await res.text(), "ok");
     assert.deepEqual(acHeaders(res), []);
   });
+});
+
+test("the error handler hides the detail of a server error and keeps it out of the log", async (t) => {
+  const logged = [];
+  t.mock.method(console, "warn", (line) => logged.push(line));
+  t.mock.method(console, "error", (line) => logged.push(line));
+  const app = express();
+  app.get("/boom", () => { throw new Error("private detail"); });
+  app.use(errorHandler);
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/boom`);
+  assert.equal(res.status, 500);
+  assert.deepEqual(await res.json(), { error: "server_error" });
+  assert.equal(logged.length, 1);
+  assert.doesNotMatch(logged[0], /private detail/);
 });

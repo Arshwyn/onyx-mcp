@@ -11,7 +11,7 @@ import { secretsMatch, logValue, parseProxyHops, parseAllowedHosts } from "./sec
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
 import { validateChallengeRequest, redeemAuthCode, storeAuthCode } from "./pkce.js";
-import { baselineHeaders, noStore, parseAllowedOrigins, corsAllowlist } from "./http-headers.js";
+import { baselineHeaders, noStore, parseAllowedOrigins, corsAllowlist, errorHandler } from "./http-headers.js";
 import { createAuthenticator, getBaseUrl, mountMcpRoutes } from "./mcp-http.js";
 
 const app = express();
@@ -471,6 +471,9 @@ app.post("/oauth/token", express.urlencoded({ extended: false }), express.json()
 });
 
 mountMcpRoutes(app, { authenticate: createAuthenticator(TOKENS, CLIENTS), createServer: createOnyxServer, allowedHosts });
+
+// Last, so that it catches errors from every route and body parser above.
+app.use(errorHandler);
 
 const PORT = process.env.PORT || 10000;
 app.listen(PORT, (err) => {
