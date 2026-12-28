@@ -188,33 +188,15 @@ test("concurrent requests only ever reach their own user", async (t) => {
   assert.deepEqual(seen, tokens.map((t2) => (t2 === one ? "user-1" : "user-2")));
 });
 
-test("legacy SSE stream and its message endpoint still work", async (t) => {
+test("the legacy SSE transport is gone", async (t) => {
   const app = await start(t);
   const { accessToken: token } = app.tokens.issue("c1");
-  const res = await send(app, "GET", "/sse", { token, headers: { Accept: "text/event-stream" } });
-  assert.equal(res.status, 200);
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  const nextData = async () => {
-    for (;;) {
-      const match = buffer.match(/data: (.*)\n\n/);
-      if (match) {
-        buffer = buffer.slice(match.index + match[0].length);
-        return match[1];
-      }
-      const { value, done } = await reader.read();
-      assert.equal(done, false);
-      buffer += value;
-    }
-  };
-
-  const endpoint = await nextData();
-  assert.match(endpoint, /^\/messages\//);
-  const post = await send(app, "POST", endpoint, { body: rpc("tools/call", { name: "whoami" }) });
-  assert.equal(post.status, 202);
-  assert.equal(JSON.parse(await nextData()).result.content[0].text, "user-1");
-  await reader.cancel();
-
-  const unknown = await send(app, "POST", "/messages/unknown", { body: rpc("tools/list") });
-  assert.equal(unknown.status, 404);
+  for (const headers of [{}, { Accept: "text/event-stream" }]) {
+    const res = await send(app, "GET", "/sse", { token, headers });
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get("allow"), "POST");
+  }
+  const post = await send(app, "POST", "/messages/any-id", { token, body: rpc("tools/list") });
+  assert.equal(post.status, 404);
+  assert.deepEqual(app.built, []);
 });

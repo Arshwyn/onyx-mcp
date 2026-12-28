@@ -144,9 +144,9 @@ that support refresh therefore stay signed in without manual reconnects.
 
 When such reuse revokes a session, the server logs one warning starting with
 `Refresh token reuse detected`, with the client ID and no token material. That
-client then has to be re-authorized. Streamable HTTP clients need no reconnect
-after a restart (a legacy SSE stream does drop), but after an update that changes
-the tool list a client may still need a refresh to see it.
+client then has to be re-authorized. Clients need no reconnect after a restart,
+but after an update that changes the tool list a client may still need a refresh
+to see it.
 
 Access and refresh tokens are stored as SHA-256 hashes in a small JSON file
 (`/data/tokens.json`, mode 0600; override with `TOKEN_STORE_PATH`) on the
@@ -226,19 +226,17 @@ quoted test glob is not expanded and the run fails.
 - `GET /` health check
 - `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource`
 - `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` (authorization code and refresh grants; the authorization code grant requires PKCE)
-- `GET /sse` and `POST /messages/:sessionId` (legacy SSE transport)
 - `POST /` and `POST /sse` (streamable HTTP transport)
 
 The streamable HTTP transport is stateless. Each request is authenticated and
 served on its own, no `Mcp-Session-Id` is issued and any sent by a client is
 ignored, so clients keep working across restarts and redeploys without
 reconnecting. After authentication, `DELETE /` and `DELETE /sse` return 405,
-as do requests for a standalone stream: `GET /` accepting `text/event-stream`,
-or `GET /sse` accepting it with an `Mcp-Protocol-Version` or `Mcp-Session-Id`
-header.
+as do requests for a standalone stream: `GET /sse`, or `GET /` accepting
+`text/event-stream`.
 
-The legacy SSE transport (`GET /sse` without those headers) is session based:
-its stream drops on restart and the client has to open a new one.
+The older HTTP+SSE transport (MCP protocol 2024-11-05) is not supported;
+clients must use streamable HTTP.
 
 CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
 
@@ -257,7 +255,7 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   dashboard, update `SUPABASE_SERVICE_ROLE_KEY` in `.env`, and restart the
   server (`docker compose up -d`). Revoke the old key afterwards.
 - Client-supplied values written to logs (client ID, redirect URI, grant
-  type, session IDs) are JSON-quoted so they cannot inject extra log lines.
+  type) are JSON-quoted so they cannot inject extra log lines.
 - Request logging records method and path only; headers, bodies and secrets
   are never logged.
 - Every response carries `X-Content-Type-Options: nosniff`,
