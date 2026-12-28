@@ -76,7 +76,7 @@ npm start
 docker compose up -d --build
 ```
 
-The image is built on `node:24.22.2-trixie-slim` (Node 24 on Debian 13 slim),
+The image is built on `node:24.24.0-trixie-slim` (Node 24 on Debian 13 slim),
 pinned to an exact version. To pick up base image patches, rebuild with
 `docker compose build --pull` and restart. The runtime image is built in two
 stages and contains only `node` and the app: npm, npx and corepack are removed
