@@ -305,9 +305,9 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   `user_id`. Keep `.env` private and out of version control.
 - `.env` should hold only the variables this app uses: Compose passes every
   key in it to the container.
-- The server trusts `X-Forwarded-*` headers from its immediate peer (up to
-  `TRUST_PROXY_HOPS` hops). The reverse proxy or tunnel must be the only network
-  route to the server port; otherwise those headers can be spoofed.
+- Unless `TRUST_PROXY_HOPS` is `0`, the server trusts `X-Forwarded-Proto` from
+  its immediate peer. The reverse proxy or tunnel must be the only network route
+  to the server port; otherwise the header can be spoofed.
 - To rotate the Supabase service role key, generate a new one in the Supabase
   dashboard, update `SUPABASE_SERVICE_ROLE_KEY` in `.env`, and restart the
   server (`docker compose up -d`). Revoke the old key afterwards.
