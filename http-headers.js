@@ -99,3 +99,15 @@ export function corsAllowlist(origins) {
     res.end();
   };
 }
+
+// Terminal error handler: a generic JSON body with the error's client status
+// (500 otherwise). Messages and stacks can quote the request, so only the
+// method, path, status and body-parser error type are logged.
+export function errorHandler(err, req, res, next) {
+  if (res.headersSent) return next(err);
+  const given = err?.status;
+  const status = Number.isInteger(given) && given >= 400 && given < 500 ? given : 500;
+  const log = status < 500 ? console.warn : console.error;
+  log(`${req.method} ${JSON.stringify(req.path)} failed: status=${status} type=${JSON.stringify(err?.type ?? err?.name ?? null)}`);
+  res.status(status).json({ error: status < 500 ? "invalid_request" : "server_error" });
+}

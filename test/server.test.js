@@ -571,3 +571,27 @@ test("save_routine reports an id that matches none of the user's routines", { ti
     assert.match(result.content[0].text, /^No routine with that id/);
   }
 });
+
+test("an unreadable request body gets a generic error with the right status", { timeout: 20000 }, async (t) => {
+  const url = await startServer(t);
+  const token = await getAccessToken(url);
+  const json = "application/json";
+  const cases = [
+    [json, "{not json", 400],
+    [json, JSON.stringify({ pad: "x".repeat(200 * 1024) }), 413],
+    [`${json}; charset=latin9`, "{}", 415],
+  ];
+  for (const route of ["/oauth/token", "/", "/sse"]) {
+    for (const [type, body, status] of cases) {
+      const res = await fetch(`${url}${route}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": type },
+        body,
+      });
+      assert.equal(res.status, status, `${route} ${status}`);
+      assert.match(res.headers.get("content-type"), /^application\/json/);
+      assert.deepEqual(await res.json(), { error: "invalid_request" });
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    }
+  }
+});

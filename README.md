@@ -321,6 +321,9 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   type, rejected host) are JSON-quoted so they cannot inject extra log lines.
 - Request logging records method and path only; headers, bodies and secrets
   are never logged.
+- Errors, including an unreadable request body, get a short JSON reply
+  (`invalid_request` with the 4xx status, or `server_error` with 500) without
+  any internal detail.
 - Every response carries `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
