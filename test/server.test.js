@@ -308,3 +308,11 @@ test("a port that cannot be bound stops startup", { timeout: 20000 }, async (t) 
     /server exited early: [\s\S]*Failed to listen/,
   );
 });
+
+test("a daily override replaces the row for the same user and date", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t);
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  await callTool(url, await getAccessToken(url), "set_daily_override", { date: "2026-01-02", isRest: true });
+  const write = fake.requests.find((r) => r.method === "POST" && r.table === "daily_overrides");
+  assert.equal(write.query.get("on_conflict"), "user_id,date");
+});
