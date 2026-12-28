@@ -324,7 +324,7 @@ function createOnyxServer(userId) {
         case "set_daily_override": {
           const parsed = validateSetOverride(args);
           if (!parsed.ok) return { content: [{ type: "text", text: parsed.error }], isError: true };
-          const { error } = await supabase.from('daily_overrides').upsert(buildOverrideRow(userId, parsed));
+          const { error } = await supabase.from('daily_overrides').upsert(buildOverrideRow(userId, parsed), { onConflict: 'user_id,date' });
           if (error) throw error;
           return { content: [{ type: "text", text: setOverrideMessage(parsed) }] };
         }
