@@ -27,6 +27,7 @@ RUN rm -rf /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
     done
 
 COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
 COPY index.js daily-override.js exercises.js security.js http-headers.js token-store.js oauth-token.js pkce.js mcp-http.js ./
 
 # Token store directory; a fresh named volume mounted here inherits this ownership.

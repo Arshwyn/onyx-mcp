@@ -26,7 +26,8 @@ function reachableFrom(entry) {
 
 function copiedFiles() {
   const copied = new Set();
-  for (const line of readFileSync(join(root, "Dockerfile"), "utf8").split("\n")) {
+  const dockerfile = readFileSync(join(root, "Dockerfile"), "utf8");
+  for (const line of dockerfile.slice(dockerfile.lastIndexOf("\nFROM ")).split("\n")) {
     const m = line.match(/^\s*COPY\s+(.*)$/i);
     if (!m || m[1].includes("--from")) continue;
     const parts = m[1].split(/\s+/).filter((p) => !p.startsWith("--"));
@@ -48,4 +49,8 @@ test("Dockerfile removes yarn from the runtime image", () => {
   for (const path of ["/usr/local/bin/yarn", "/usr/local/bin/yarnpkg", "/opt/yarn-v*"]) {
     assert.ok(rm.split(/\s+/).includes(path), `${path} is not removed`);
   }
+});
+
+test("Dockerfile copies package.json into the runtime image", () => {
+  assert.ok(copiedFiles().has("package.json"));
 });
