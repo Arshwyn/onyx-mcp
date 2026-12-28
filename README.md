@@ -156,7 +156,8 @@ Access and refresh tokens are stored as SHA-256 hashes in a small JSON file
 `onyx-mcp-data` volume, so restarts and redeploys keep sessions. Raw tokens are
 never written to disk. Authorization codes stay in memory (5 minutes). If the
 file cannot be read or written, the server logs a warning and keeps tokens in
-memory only, so a restart then requires re-authorizing. A file that cannot be
+memory only, so a restart then requires re-authorizing. A failed write is
+retried on the next change and warned about once until one succeeds. A file that cannot be
 parsed is left untouched.
 
 To sign every client out, stop the stack and delete the volume

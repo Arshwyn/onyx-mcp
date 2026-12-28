@@ -163,3 +163,23 @@ test("unknown, expired and wrong-client refreshes do not log a revocation", () =
   s.refresh(refreshToken, "c1");
   assert.deepEqual(lines, []);
 });
+
+test("a failing write warns once per run of failures and recovers", (t) => {
+  const file = path.join(tmpDir(t), "tokens.json");
+  const warnings = [];
+  const s = createTokenStore({ filePath: file, warn: (m) => warnings.push(m) });
+  const failing = t.mock.method(fs, "renameSync", () => { throw Object.assign(new Error("no"), { code: "EACCES" }); });
+  s.issue("c1");
+  s.issue("c1");
+  s.issue("c1");
+  assert.equal(warnings.length, 1);
+  assert.equal(failing.mock.callCount(), 3);
+
+  failing.mock.restore();
+  const { accessToken } = s.issue("c1");
+  assert.ok(fs.readFileSync(file, "utf8").includes(hashToken(accessToken)));
+
+  t.mock.method(fs, "renameSync", () => { throw new Error("no"); });
+  s.issue("c1");
+  assert.equal(warnings.length, 2);
+});
