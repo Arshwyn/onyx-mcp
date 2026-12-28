@@ -457,7 +457,7 @@ app.post("/oauth/token", express.urlencoded({ extended: false }), express.json()
 
   const redeemed = redeemAuthCode(AUTH_CODES, { code, clientId: client_id, redirectUri: redirect_uri, codeVerifier: code_verifier });
   if (!redeemed.ok) {
-    console.warn(`/oauth/token rejected: ${redeemed.reason === "pkce" ? "PKCE verification failed" : "invalid_grant (missing/expired/reused code or redirect_uri mismatch)"} for client_id=${logValue(client_id)}`);
+    console.warn(`/oauth/token rejected: ${redeemed.reason} (authorization_code) for client_id=${logValue(client_id)}`);
     return res.status(400).json({ error: "invalid_grant" });
   }
 
