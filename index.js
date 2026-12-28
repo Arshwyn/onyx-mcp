@@ -73,17 +73,16 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-// Supabase occasionally 401s a single request out of an otherwise-healthy
-// batch (seen on body_weights while a sibling circumferences call in the
-// same Promise.all succeeded). Without this, that leg's error was swallowed
-// and .data came back null, which get_body_metrics then handed to the
-// caller as a silent "no weights" instead of a retryable failure.
 function applyDateRange(query, args) {
   if (args.startDate) query = query.gte('date', args.startDate);
   if (args.endDate) query = query.lte('date', args.endDate);
   return query;
 }
 
+// Supabase occasionally 401s a single request out of an otherwise-healthy
+// batch (seen on body_weights while a sibling circumferences call in the
+// same Promise.all succeeded). Read tools retry once and then report the
+// error, so a failed query is never handed to the caller as an empty result.
 async function selectWithRetry(queryFactory, { retries = 1, delayMs = 300 } = {}) {
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -198,21 +197,20 @@ function createOnyxServer(userId) {
     try {
       switch (name) {
         case "get_exercises": {
-          const [globalRes, customRes] = await Promise.all([
-            supabase.from('global_exercises').select('*'),
-            supabase.from('custom_exercises').select('*').eq('user_id', userId)
+          const [globalRows, customRows] = await Promise.all([
+            selectWithRetry(() => supabase.from('global_exercises').select('*')),
+            selectWithRetry(() => supabase.from('custom_exercises').select('*').eq('user_id', userId))
           ]);
-          const result = listExercises(globalRes.data || [], customRes.data || [], args);
+          const result = listExercises(globalRows || [], customRows || [], args);
           if (!result.ok) return { content: [{ type: "text", text: `Error: ${result.error}` }], isError: true };
           const { ok, ...body } = result;
           return { content: [{ type: "text", text: JSON.stringify(body) }] };
         }
         case "get_workout_history": {
-          const liftQuery = applyDateRange(supabase.from('workout_logs').select('*').eq('user_id', userId), args);
-          const cardioQuery = applyDateRange(supabase.from('cardio_logs').select('*').eq('user_id', userId), args);
-          const [liftsRes, cardioRes] = await Promise.all([ liftQuery.order('date', { ascending: false }), cardioQuery.order('date', { ascending: false }) ]);
-          const liftingItems = (liftsRes.data || []).map(item => ({ ...item, dataType: 'lift' }));
-          const cardioItems = (cardioRes.data || []).map(item => ({ ...item, dataType: 'cardio' }));
+          const history = (table) => selectWithRetry(() => applyDateRange(supabase.from(table).select('*').eq('user_id', userId), args).order('date', { ascending: false }));
+          const [lifts, cardio] = await Promise.all([ history('workout_logs'), history('cardio_logs') ]);
+          const liftingItems = (lifts || []).map(item => ({ ...item, dataType: 'lift' }));
+          const cardioItems = (cardio || []).map(item => ({ ...item, dataType: 'cardio' }));
           const combinedHistory = [...liftingItems, ...cardioItems].sort((a, b) => new Date(b.date) - new Date(a.date));
           return { content: [{ type: "text", text: JSON.stringify(combinedHistory) }] };
         }
@@ -234,7 +232,7 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: remapped ? `Lift logged successfully (merged exercise resolved to library id ${exerciseId}).` : "Lift logged successfully." }] };
         }
         case "get_routines": {
-          const { data } = await supabase.from('routines').select('*').eq('user_id', userId);
+          const data = await selectWithRetry(() => supabase.from('routines').select('*').eq('user_id', userId));
           return { content: [{ type: "text", text: JSON.stringify(data) }] };
         }
         case "save_routine": {
@@ -348,10 +346,12 @@ function createOnyxServer(userId) {
           return { content: [{ type: "text", text: `User settings updated successfully.${note}` }] };
         }
         default:
-          throw new Error(`Tool not found: ${name}`);
+          return { isError: true, content: [{ type: "text", text: `Tool not found: ${name}` }] };
       }
     } catch (err) {
-      return { isError: true, content: [{ type: "text", text: err.message }] };
+      // The detail stays in the server log; callers get a generic message.
+      console.error(`Tool ${name} failed: code=${logValue(err?.code)} message=${logValue(err?.message)}`);
+      return { isError: true, content: [{ type: "text", text: `The ${name} request failed. Try again later.` }] };
     }
   });
 

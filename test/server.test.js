@@ -169,22 +169,25 @@ test("authorize only echoes a string state", { timeout: 20000 }, async (t) => {
   }
 });
 
-// A stand-in for the Supabase REST API that records every request.
-async function startFakeSupabase(t) {
+// A stand-in for the Supabase REST API that records every request. `respond`
+// may return { status, body } for a request; the default is an empty list.
+async function startFakeSupabase(t, respond = () => undefined) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       const url = new URL(req.url, "http://localhost");
-      requests.push({
+      const request = {
         method: req.method,
         table: url.pathname.split("/").pop(),
         query: url.searchParams,
         body: body ? JSON.parse(body) : null,
-      });
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end("[]");
+      };
+      requests.push(request);
+      const reply = respond(request) ?? { status: 200, body: [] };
+      res.writeHead(reply.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(reply.body));
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -323,4 +326,36 @@ test("an invalid CORS origin stops startup and names the rule, not the value", {
     assert.doesNotMatch(err.message, /app\.example\.com/);
     return true;
   });
+});
+
+test("database errors are reported generically by read and write tools", { timeout: 30000 }, async (t) => {
+  let failing = null;
+  const fake = await startFakeSupabase(t, ({ table }) => (
+    table === failing ? { status: 400, body: { code: "XX000", message: "internal detail" } } : undefined
+  ));
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+  const date = "2026-01-02";
+  const cases = [
+    ["get_exercises", "global_exercises", {}],
+    ["get_exercises", "custom_exercises", {}],
+    ["get_workout_history", "workout_logs", {}],
+    ["get_workout_history", "cardio_logs", {}],
+    ["get_routines", "routines", {}],
+    ["get_body_metrics", "body_weights", {}],
+    ["get_daily_override", "daily_overrides", { date }],
+    ["get_user_settings", "user_settings", {}],
+    ["log_cardio", "cardio_logs", { date, type: "Run", duration: 1 }],
+    ["delete_log", "workout_logs", { id: 1 }],
+  ];
+  for (const [name, table, args] of cases) {
+    failing = table;
+    const result = await callTool(url, token, name, args);
+    assert.equal(result.isError, true, `${name} ${table}`);
+    assert.equal(result.content[0].text, `The ${name} request failed. Try again later.`);
+  }
+
+  const unknown = await callTool(url, token, "no_such_tool", {});
+  assert.equal(unknown.isError, true);
+  assert.equal(unknown.content[0].text, "Tool not found: no_such_tool");
 });
