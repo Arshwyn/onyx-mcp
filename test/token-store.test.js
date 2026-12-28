@@ -134,3 +134,32 @@ test("unwritable directory: warns and keeps working in memory", (t) => {
   assert.ok(s.lookupAccess(accessToken));
   assert.ok(warnings.length >= 1);
 });
+
+test("refresh token reuse logs one revocation warning without token material", () => {
+  const lines = [];
+  const s = createTokenStore({ warn: (line) => lines.push(line) });
+  const first = s.issue("c1");
+  const second = s.refresh(first.refreshToken, "c1");
+  assert.deepEqual(lines, []);
+  s.refresh(first.refreshToken, "c1");
+  s.refresh(first.refreshToken, "c1");
+  assert.deepEqual(lines, ['Refresh token reuse detected: revoked the token family for client_id="c1"']);
+  for (const token of [first.accessToken, first.refreshToken, second.accessToken, second.refreshToken]) {
+    assert.ok(!lines[0].includes(token));
+    assert.ok(!lines[0].includes(hashToken(token)));
+  }
+});
+
+test("unknown, expired and wrong-client refreshes do not log a revocation", () => {
+  let t = 1000;
+  const lines = [];
+  const s = createTokenStore({ now: () => t, refreshTtlMs: 100, warn: (line) => lines.push(line) });
+  const { refreshToken } = s.issue("c1");
+  s.refresh("unknown", "c1");
+  s.refresh(refreshToken, "c2");
+  s.refresh(refreshToken, "c1");
+  s.refresh(refreshToken, "c2");
+  t += 100;
+  s.refresh(refreshToken, "c1");
+  assert.deepEqual(lines, []);
+});

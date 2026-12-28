@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { logValue } from "./security.js";
 
 export const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 export const REFRESH_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -122,6 +123,7 @@ export function createTokenStore({
         // Reuse of a rotated token: revoke the whole family.
         revokeFamily(e.family);
         save();
+        warn(`Refresh token reuse detected: revoked the token family for client_id=${logValue(clientId)}`);
         return { error: "invalid_grant" };
       }
       e.rotated = true;
