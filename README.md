@@ -173,6 +173,36 @@ A date can have one override per user: either a routine or a rest day.
 - `remove_daily_override` deletes the row, clearing either a routine override
   or a rest day.
 
+## Exercises
+
+`get_exercises` searches the shared exercise library plus the user's custom
+exercises. All parameters are optional; with none it returns the first 50
+exercises alphabetically.
+
+- `query`: case- and punctuation-insensitive match on name and aliases; every
+  word must match. Results are ranked exact name, name prefix, word prefix,
+  substring, then alias, ties alphabetical.
+- `muscle_group`, `equipment`: case-insensitive exact match (`muscle_group`
+  falls back to `category` when unset). They combine with each other and
+  with `query`.
+- `limit`: integer, default 50, capped at 200. Zero, negative or non-integer
+  values are rejected with an error.
+
+The response is an object `{ total, returned, limit, exercises }`. `total` is
+the match count before truncation, so `total > returned` means the search
+should be narrowed. Rows carry only `id`, `name`, `category`, `mechanic`,
+`library_id`, `muscle_group`, `equipment`, `aliases` and `user_id`, omitting
+empty values. Custom exercises merged into the library (`library_id` set) are
+hidden, and only one row per `library_id` is listed (the `ex_*` id wins).
+
+`log_lift` resolves a merged custom exercise id to the library exercise id
+before inserting, and says so in its success message. It looks the id up in
+`custom_exercises` for the current user only; unmerged custom ids, library
+ids, unknown ids and failed lookups are logged unchanged. This uses the
+`custom_exercises.library_id` column from the Onyx merge migration; the
+`library_id`, `muscle_group`, `equipment` and `aliases` columns are optional
+and everything works without them.
+
 ## Testing
 
 ```
