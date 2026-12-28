@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createClient } from '@supabase/supabase-js';
 import { validateSetOverride, buildOverrideRow, setOverrideMessage, formatOverrideResponse, OVERRIDE_SELECT } from "./daily-override.js";
+import { listExercises, resolveExerciseId, isLibraryId } from "./exercises.js";
 import { secretsMatch, logValue } from "./security.js";
 import { createTokenStore, DEFAULT_STORE_PATH } from "./token-store.js";
 import { handleRefreshGrant, tokenResponse } from "./oauth-token.js";
@@ -143,7 +144,7 @@ function getBasicAuthCredentials(req) {
 }
 
 const ALL_TOOLS = [
-  { name: "get_exercises", description: "Retrieve all default and custom exercises. Each may include a mechanic field ('compound' | 'isolation' | null) used to pick per-mechanic rep defaults.", inputSchema: { type: "object", properties: {} } },
+  { name: "get_exercises", description: "Search the exercise library and the user's custom exercises. All parameters are optional. Returns {total, returned, limit, exercises}: total is the number of matches before truncation, so when total > returned, narrow the search with query, muscle_group or equipment (or raise limit, max 200). Default limit is 50. Rows carry id, name, category, mechanic ('compound' | 'isolation', used to pick per-mechanic rep defaults), library_id, muscle_group, equipment, aliases and user_id where set. Custom exercises merged into the library are hidden; use the library id.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Case- and punctuation-insensitive search on name and aliases; all words must match; best matches first" }, muscle_group: { type: "string", description: "Exact muscle group (case-insensitive), e.g. Chest" }, equipment: { type: "string", description: "Exact equipment (case-insensitive), e.g. Barbell" }, limit: { type: "integer", description: "Max rows to return (default 50, max 200)" } } } },
   { name: "get_workout_history", description: "Get lifting logs for a specific date range", inputSchema: { type: "object", properties: { startDate: { type: "string", description: "YYYY-MM-DD" }, endDate: { type: "string", description: "YYYY-MM-DD" } } } },
   { name: "log_lift", description: "Log a lifting exercise session", inputSchema: { type: "object", properties: { date: { type: "string" }, exerciseId: { type: "string" }, sets: { type: "array", items: { type: "object", properties: { weight: { type: "number" }, reps: { type: "number" }, isSkipped: { type: "boolean", description: "Marks this exercise as skipped for the day; when true, weight/reps are omitted" } } } } }, required: ["date", "exerciseId", "sets"] } },
   { name: "get_routines", description: "Get all saved weekly routines", inputSchema: { type: "object", properties: {} } },
@@ -190,10 +191,10 @@ function createOnyxServer(userId) {
             supabase.from('global_exercises').select('*'),
             supabase.from('custom_exercises').select('*').eq('user_id', userId)
           ]);
-          const global = globalRes.data || [];
-          const custom = (customRes.data || []).map(e => ({ ...e, id: String(e.id) }));
-          const allExercises = [...global, ...custom].sort((a, b) => a.name.localeCompare(b.name));
-          return { content: [{ type: "text", text: JSON.stringify(allExercises) }] };
+          const result = listExercises(globalRes.data || [], customRes.data || [], args);
+          if (!result.ok) return { content: [{ type: "text", text: `Error: ${result.error}` }], isError: true };
+          const { ok, ...body } = result;
+          return { content: [{ type: "text", text: JSON.stringify(body) }] };
         }
         case "get_workout_history": {
           const liftQuery = applyDateRange(supabase.from('workout_logs').select('*').eq('user_id', userId), args);
