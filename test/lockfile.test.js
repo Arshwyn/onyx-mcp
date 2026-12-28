@@ -17,3 +17,10 @@ test("every locked cross-spawn is a patched release", () => {
     .filter(([, pkg]) => !isAtLeast(pkg.version, "7.1.1"));
   assert.deepEqual(old, []);
 });
+
+test("every locked hono is a patched 4.x release", () => {
+  const entries = Object.entries(lock.packages).filter(([path]) => path.endsWith("node_modules/hono"));
+  assert.ok(entries.length > 0);
+  const bad = entries.filter(([, pkg]) => !pkg.version.startsWith("4.") || !isAtLeast(pkg.version, "4.13.26"));
+  assert.deepEqual(bad, []);
+});
