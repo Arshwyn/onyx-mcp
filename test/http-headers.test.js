@@ -93,10 +93,13 @@ test("parseAllowedOrigins rejects invalid entries without echoing the value", ()
     `${ALLOWED},https://bad.example.com/x`,
   ];
   for (const raw of bad) {
+    // The offending entry is the last one in each case.
+    const entries = raw.split(",");
+    const prefix = `CORS_ALLOWED_ORIGINS contains an invalid origin (entry ${entries.length}: `;
+    const value = entries.at(-1);
     assert.throws(
       () => parseAllowedOrigins(raw),
-      (err) => err.message.startsWith("CORS_ALLOWED_ORIGINS contains an invalid origin (entry 1: ")
-        && !err.message.includes(raw.split(",")[0].trim().replace("*", "") || "*"),
+      (err) => err.message.startsWith(prefix) && (value === "*" || !err.message.includes(value)),
       raw
     );
   }
