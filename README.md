@@ -270,7 +270,3 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   reflection of other origins) and responses send `Vary: Origin`.
 - HSTS is not set by the app; configure it on the TLS-terminating reverse
   proxy, which should also not re-add `X-Powered-By` or a wildcard CORS header.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
