@@ -101,3 +101,9 @@ test("Dockerfile removes yarn from the runtime image", () => {
 test("Dockerfile copies package.json into the runtime image", () => {
   assert.ok(copiedFiles().has("package.json"));
 });
+
+test("the runtime stage runs Node in production mode", () => {
+  const dockerfile = readDockerfile();
+  const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+  assert.match(runtime, /^ENV NODE_ENV=production$/m);
+});

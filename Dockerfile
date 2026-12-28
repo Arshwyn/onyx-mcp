@@ -30,6 +30,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY index.js daily-override.js exercises.js user-settings.js security.js http-headers.js token-store.js oauth-token.js pkce.js mcp-http.js ./
 
+ENV NODE_ENV=production
+
 # Token store directory; a fresh named volume mounted here inherits this ownership.
 RUN mkdir /data && chown node:node /data
 
