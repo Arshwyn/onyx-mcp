@@ -62,16 +62,24 @@ export function mountMcpRoutes(app, { authenticate, createServer, allowedHosts =
 
   app.get("/sse", refuseMethod);
 
+  // Runs before the body parser, so a request without a valid token is refused
+  // without its body being read. There is deliberately no rate limit on those
+  // refusals: the check is a hash lookup, and a limit keyed on a shared proxy
+  // address could block legitimate clients.
+  function requireToken(req, res, next) {
+    const userId = authenticate(req, res);
+    if (!userId) return;
+    res.locals.userId = userId;
+    next();
+  }
+
   // Streamable HTTP transport (MCP protocol 2025-03-26+), mounted at both /sse
   // and / because clients use either. It is stateless: every request gets its
   // own server and transport bound to the authenticated user, and any
   // Mcp-Session-Id sent by a client is ignored, so a restart loses nothing.
-  app.post(["/sse", "/"], restrictHosts(allowedHosts), express.json(), async (req, res) => {
-    const userId = authenticate(req, res);
-    if (!userId) return;
-
+  app.post(["/sse", "/"], restrictHosts(allowedHosts), requireToken, express.json(), async (req, res) => {
     try {
-      const server = createServer(userId);
+      const server = createServer(res.locals.userId);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       // Closing the server also closes its transport.
       res.on("close", () => server.close());
