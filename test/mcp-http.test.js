@@ -268,3 +268,34 @@ test("a POST without a valid token is refused before its body is read", async (t
   }
   assert.deepEqual(app.built, []);
 });
+
+test("a failed MCP request is logged on one line with token-like values removed", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const logged = [];
+  t.mock.method(console, "error", (...args) => logged.push(args));
+  const token = "cd".repeat(32);
+  const app = express();
+  mountMcpRoutes(app, {
+    authenticate: () => "user-1",
+    createServer: () => {
+      throw Object.assign(new Error(`setup failed for ${token} with Bearer opaque-value`), { extra: "attached-detail" });
+    },
+  });
+  const listener = await new Promise((resolve) => {
+    const l = app.listen(0, "127.0.0.1", () => resolve(l));
+  });
+  t.after(() => new Promise((resolve) => listener.close(resolve)));
+
+  const res = await fetch(`http://127.0.0.1:${listener.address().port}/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(res.status, 500);
+  assert.equal(await res.text(), "MCP Request Error");
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].length, 1);
+  const [line] = logged[0];
+  assert.match(line, /^Failed to handle MCP request: message="setup failed for \[redacted\] with Bearer \[redacted\]" stack=".*mcp-http\.test\.js:\d+/);
+  assert.ok(![token, "opaque-value", "attached-detail", "\n"].some((v) => line.includes(v)));
+});

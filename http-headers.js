@@ -108,6 +108,12 @@ function redact(text) {
     .replace(/\b(Bearer|Basic) +[A-Za-z0-9._~+/=-]+/g, "$1 [redacted]");
 }
 
+// An error's message and stack for a server log, redacted and JSON-quoted so
+// that a multi-line stack stays on one line. Other properties are left out.
+export function formatError(err) {
+  return `message=${JSON.stringify(redact(err?.message ?? err))} stack=${JSON.stringify(redact(err?.stack ?? ""))}`;
+}
+
 // Terminal error handler: a generic JSON body with the error's client status
 // (500 otherwise). The log holds the method, path, status and error type. Only
 // a server error also logs its message and stack: a client error's message can
@@ -118,10 +124,7 @@ export function errorHandler(err, req, res, next) {
   const status = Number.isInteger(given) && given >= 400 && given < 500 ? given : 500;
   const log = status < 500 ? console.warn : console.error;
   let line = `${req.method} ${JSON.stringify(req.path)} failed: status=${status} type=${JSON.stringify(err?.type ?? err?.name ?? null)}`;
-  if (status >= 500) {
-    // JSON-quoted so that a multi-line stack stays on one log line.
-    line += ` message=${JSON.stringify(redact(err?.message ?? err))} stack=${JSON.stringify(redact(err?.stack ?? ""))}`;
-  }
+  if (status >= 500) line += ` ${formatError(err)}`;
   log(line);
   res.status(status).json({ error: status < 500 ? "invalid_request" : "server_error" });
 }
