@@ -195,6 +195,10 @@ a new table and extra database privileges for a small, single-instance service.
 `save_routine` with an `id` that is not one of the signed-in user's routines
 returns an error and writes nothing.
 
+An exercise entry may carry a `mergeMark` string, set by an exercise merge in the
+Onyx app. Send it back unchanged when updating a routine, so the merge can still
+be undone.
+
 ## Daily overrides
 
 A date can have one override per user: either a routine or a rest day. All
