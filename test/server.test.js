@@ -571,3 +571,21 @@ test("save_routine reports an id that matches none of the user's routines", { ti
     assert.match(result.content[0].text, /^No routine with that id/);
   }
 });
+
+test("save_routine lists mergeMark and saves it unchanged", { timeout: 20000 }, async (t) => {
+  const fake = await startFakeSupabase(t);
+  const url = await startServer(t, { SUPABASE_URL: fake.url });
+  const token = await getAccessToken(url);
+
+  const list = await (await mcpRequest(url, token, "tools/list")).text();
+  const { tools } = JSON.parse(list.match(/\{.*\}/)[0]).result;
+  const item = tools.find((tool) => tool.name === "save_routine").inputSchema.properties.exercises.items;
+  assert.equal(item.properties.mergeMark.type, "string");
+  assert.match(item.properties.mergeMark.description, /get_routines/);
+  assert.deepEqual(item.required, ["id"]);
+
+  const exercises = [{ id: "lib_squat", sets: 3, reps: 5, mergeMark: "token:1" }, { id: "lib_bench" }];
+  await callTool(url, token, "save_routine", { name: "Legs", exercises });
+  const write = fake.requests.find((r) => r.method === "POST" && r.table === "routines");
+  assert.deepEqual([write.body].flat()[0].exercises, exercises);
+});
