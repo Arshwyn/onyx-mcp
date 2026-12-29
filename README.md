@@ -327,7 +327,8 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   Refused requests are not rate limited, so that clients sharing an address
   cannot block each other; limit them at the reverse proxy if needed.
 - Request logging records method and path only; headers, bodies and secrets
-  are never logged.
+  are never logged. A server error that reaches the final error handler also
+  logs its message and stack, with token-like values removed.
 - An unreadable request body, or an error no route handles itself, gets a short
   JSON reply (`invalid_request` with the 4xx status, or `server_error` with 500)
   without any internal detail.

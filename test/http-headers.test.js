@@ -200,20 +200,44 @@ test("requests without Origin behave as before", async () => {
   });
 });
 
-test("the error handler hides the detail of a server error and keeps it out of the log", async (t) => {
+async function runFailing(t, error) {
   const logged = [];
   t.mock.method(console, "warn", (line) => logged.push(line));
   t.mock.method(console, "error", (line) => logged.push(line));
   const app = express();
-  app.get("/boom", () => { throw new Error("private detail"); });
+  app.get("/boom", () => { throw error; });
   app.use(errorHandler);
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
   });
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const res = await fetch(`http://127.0.0.1:${server.address().port}/boom`);
-  assert.equal(res.status, 500);
-  assert.deepEqual(await res.json(), { error: "server_error" });
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/boom?code=query-value`);
   assert.equal(logged.length, 1);
-  assert.doesNotMatch(logged[0], /private detail/);
+  return { status: res.status, body: await res.json(), line: logged[0] };
+}
+
+test("a server error is logged with message and stack but answered generically", async (t) => {
+  const { status, body, line } = await runFailing(t, new Error("lookup exploded\nsecond line"));
+  assert.equal(status, 500);
+  assert.deepEqual(body, { error: "server_error" });
+  assert.match(line, /status=500/);
+  assert.match(line, /lookup exploded/);
+  assert.match(line, /http-headers\.test\.js:\d+/);
+  assert.doesNotMatch(line, /\n|query-value/);
+});
+
+test("token-like values are removed from a logged server error", async (t) => {
+  const token = "ab".repeat(32);
+  const { line } = await runFailing(t, new Error(`failed for ${token} with Bearer some.opaque-value and Basic dXNlcjpwYXNz`));
+  assert.match(line, /failed for \[redacted\] with Bearer \[redacted\] and Basic \[redacted\]/);
+  assert.ok(!line.includes(token) && !line.includes("opaque-value") && !line.includes("dXNlcjpwYXNz"));
+});
+
+test("a client error keeps its message out of the log", async (t) => {
+  const error = Object.assign(new Error("quoted body text"), { status: 400, type: "entity.parse.failed" });
+  const { status, body, line } = await runFailing(t, error);
+  assert.equal(status, 400);
+  assert.deepEqual(body, { error: "invalid_request" });
+  assert.match(line, /status=400 type="entity\.parse\.failed"$/);
+  assert.doesNotMatch(line, /quoted body text/);
 });
