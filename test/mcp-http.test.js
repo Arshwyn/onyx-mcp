@@ -243,3 +243,28 @@ test("without an allowlist any Host is accepted", async (t) => {
   const { accessToken: token } = app.tokens.issue("c1");
   assert.equal(await postWithHost(app, "/", "anything.example.com", token), 200);
 });
+
+test("a POST without a valid token is refused before its body is read", async (t) => {
+  const app = await start(t);
+  const json = "application/json";
+  const bodies = [
+    [json, "{not json"],
+    [json, JSON.stringify({ pad: "x".repeat(200 * 1024) })],
+    [`${json}; charset=latin9`, "{}"],
+  ];
+  for (const route of PATHS) {
+    for (const authorization of [undefined, "Bearer nope"]) {
+      for (const [type, body] of bodies) {
+        const res = await fetch(app.url + route, {
+          method: "POST",
+          headers: { "Content-Type": type, ...(authorization && { Authorization: authorization }) },
+          body,
+        });
+        assert.equal(res.status, 401, `${route} ${type}`);
+        assert.equal(await res.text(), "Unauthorized");
+        assert.match(res.headers.get("www-authenticate"), /^Bearer resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource"$/);
+      }
+    }
+  }
+  assert.deepEqual(app.built, []);
+});

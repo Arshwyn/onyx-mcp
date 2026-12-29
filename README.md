@@ -323,6 +323,9 @@ CORS applies to all routes through the `CORS_ALLOWED_ORIGINS` allowlist.
   server (`docker compose up -d`). Revoke the old key afterwards.
 - Client-supplied values written to logs (client ID, redirect URI, grant
   type, rejected host) are JSON-quoted so they cannot inject extra log lines.
+- The MCP endpoint checks the access token before reading the request body.
+  Refused requests are not rate limited, so that clients sharing an address
+  cannot block each other; limit them at the reverse proxy if needed.
 - Request logging records method and path only; headers, bodies and secrets
   are never logged.
 - An unreadable request body, or an error no route handles itself, gets a short
