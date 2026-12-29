@@ -4,6 +4,7 @@ import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 import { logValue } from "./security.js";
+import { formatError } from "./http-headers.js";
 
 export function getBaseUrl(req) {
   return `${req.protocol}://${req.get("host")}`;
@@ -86,7 +87,7 @@ export function mountMcpRoutes(app, { authenticate, createServer, allowedHosts =
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
-      console.error("Failed to handle MCP request:", error);
+      console.error(`Failed to handle MCP request: ${formatError(error)}`);
       if (!res.headersSent) res.status(500).send("MCP Request Error");
     }
   });
